@@ -113,7 +113,7 @@ HTML_UI = r"""<!DOCTYPE html>
     </div>
   </div>
 </div>
-<div class="app">
+<div class="app" id="main-app-shell">
   <div class="topbar">
     <div>
       <div><span class="brand">QuickTreat</span><span id="role-badge" class="badge-live">Host Mode</span></div>
