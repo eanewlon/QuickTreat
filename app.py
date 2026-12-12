@@ -29,7 +29,9 @@ async def merge_guest_update(sid: str, request: Request):
     if guest:
         existing = next((d for d in session["diners"] if d["id"] == guest["id"]), None)
         if existing:
+            keep_honoree = existing.get("honoree", False)
             existing.update(guest)
+            existing["honoree"] = keep_honoree
         else:
             session["diners"].append(guest)
 
