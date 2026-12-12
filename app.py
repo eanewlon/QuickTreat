@@ -438,9 +438,22 @@ function updateRates() {
   render();
 }
 function setTipPreset(pct) { document.getElementById('tip-input').value = pct; updateRates(); }
-function setOccasion(o) { occasion = o; document.getElementById('occ-label').textContent = o; document.getElementById('honoree-box').classList.toggle('hidden', o === 'None'); if (o === 'None') diners.forEach(d => d.honoree = false); render(); }
-function toggleHonoree(id) { const d = diners.find(x => x.id === id); if (!d.honoree && diners.filter(x => x.honoree).length >= 2) return alert("Free Celebration Mode covers up to 2 people!"); d.honoree = !d.honoree; render(); }
+function setOccasion(o) {
+  occasion = o;
+  document.getElementById('occ-label').textContent = o;
+  document.getElementById('honoree-box').classList.toggle('hidden', o === 'None');
+  if (o === 'None') diners.forEach(d => d.honoree = false);
+  syncToServerIfLive();
+  render();
+}
 
+function toggleHonoree(id) {
+  const d = diners.find(x => x.id === id);
+  if (!d.honoree && diners.filter(x => x.honoree).length >= 2) return alert("Free Celebration Mode covers up to 2 people!");
+  d.honoree = !d.honoree;
+  syncToServerIfLive();
+  render();
+}
 function toggleVol(id) {
   splitVols = false; reasonTxt = "";
   if (vols.includes(id)) { vols = vols.filter(v => v !== id); winnerId = vols.length === 1 ? vols[0] : null; }
