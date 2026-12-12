@@ -148,7 +148,7 @@ HTML_UI = r"""<!DOCTYPE html>
       <div class="sub" id="merchant-sub">Ready to Scan Receipt</div>
     </div>
     <div class="nav-btns" id="host-nav">
-      <button class="pill-green" onclick="openScanner()">📸 Scan</button>
+      <button class="pill-green" onclick="onclick="document.getElementById('scan-modal').classList.remove('hidden')"">📸 Scan</button>
       <button style="background:#4f46e5; color:#fff;" onclick="openQRShare()">📲 QR</button>
       <button id="tab-split" class="nav-active" onclick="switchTab('split')">Split</button>
       <button id="tab-wallet" class="nav-idle" onclick="switchTab('wallet')">Wallet</button>
@@ -184,7 +184,7 @@ HTML_UI = r"""<!DOCTYPE html>
       <div style="font-size:28px; margin-bottom:6px;">🧾</div>
       <div style="font-size:15px; font-weight:800;">Start a New Bill Split</div>
       <p style="font-size:12px; color:#64748b; margin:4px 0 12px;">Snap any restaurant or store receipt, or add items manually.</p>
-      <button class="btn-primary" style="background:#10b981;" onclick="openScanner()">📸 Scan Receipt Camera</button>
+      <button class="btn-primary" style="background:#10b981;" onclick="document.getElementById('scan-modal').classList.remove('hidden')"">📸 Scan Receipt Camera</button>
     </div>
 
     <div id="items-card" class="card hidden">
@@ -612,10 +612,18 @@ async function openQRShare() {
   const payload = { merchantName, taxRate, tipRate, diners, tableItems, occasion, vols, winnerId, splitVols, reasonTxt };
   let url = "";
   try {
-  const res = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-  const { id } = await res.json();
-  currentSessionId = id;
-  document.getElementById('merchant-sub').textContent = `${merchantName} | Live #${id}`;
+    const res = await fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const { id } = await res.json();
+    currentSessionId = id;
+    document.getElementById('merchant-sub').textContent = `${merchantName} | Live #${id}`;
+    url = `${window.location.origin}/?s=${id}&g=1`;
+  } catch (e) {
+    url = `${window.location.origin}/?g=1#data=${btoa(encodeURIComponent(JSON.stringify(payload)))}`;
+  }
   document.getElementById('qr-share-url').value = url;
   document.getElementById('qrcode-box').innerHTML = `<img src="/api/qr?url=${encodeURIComponent(url)}" style="width:185px; height:185px;" />`;
 }
@@ -673,7 +681,7 @@ function applyLoadedState(loaded) {
   winnerId = loaded.winnerId ?? null;
   splitVols = loaded.splitVols || false;
   reasonTxt = loaded.reasonTxt || "";
-  document.getElementById('merchant-sub').textContent = merchantName;
+  document.getElementById('merchant-sub').textContent = currentSessionId ? `${merchantName} | Live #${currentSessionId}` : merchantName;
 }
 
 async function boot() {
