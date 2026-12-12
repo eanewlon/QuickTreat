@@ -748,6 +748,10 @@ boot();
 </body>
 </html>"""
 
+@app.get("/favicon.ico")
+async def favicon():
+    return Response(status_code=204)
+
 @app.get("/", response_class=HTMLResponse)
 async def home():
     return HTMLResponse(content=HTML_UI, media_type="text/html; charset=utf-8")
