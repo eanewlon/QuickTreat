@@ -18,6 +18,34 @@ async def get_session(sid: str):
         return JSONResponse({"error": "Not found"}, status_code=404)
     return JSONResponse(SESSIONS[sid])
 
+@app.post("/api/session/{sid}/merge")
+async def merge_guest_update(sid: str, request: Request):
+    if sid not in SESSIONS:
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    patch = await request.json()
+    session = SESSIONS[sid]
+
+    # Add or update the guest in diners list
+    guest = patch.get("guest")
+    if guest:
+        existing = next((d for d in session["diners"] if d["id"] == guest["id"]), None)
+        if existing:
+            existing.update(guest)
+        else:
+            session["diners"].append(guest)
+
+    # Update item claims for this guest
+    claimed_ids = set(patch.get("claimedItemIds", []))
+    gid = guest["id"] if guest else None
+    if gid is not None:
+        for item in session.get("tableItems", []):
+            claimers = [c for c in item.get("claimers", []) if c != gid]
+            if item["id"] in claimed_ids:
+                claimers.append(gid)
+            item["claimers"] = claimers
+
+    return JSONResponse(session)
+
 @app.get("/api/qr")
 async def generate_qr(url: str):
     qr = qrcode.QRCode(box_size=8, border=2)
@@ -43,7 +71,7 @@ async def pwa_manifest():
 @app.get("/sw.js")
 async def service_worker():
     sw_code = """
-    const CACHE = 'quicktreat-v4';
+    const CACHE = 'quicktreat-v9';
     self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.json']))); self.skipWaiting(); });
     self.addEventListener('activate', e => {
       e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -501,25 +529,37 @@ function applyScannedReceipt() {
   render();
 }
 
+function displayName(d) {
+  if (!d) return "";
+  if (d.id === 1 && isGuest) {
+    return d.name === "You (Host)" ? "Host" : `${d.name} (Host)`;
+  }
+  return d.name;
+}
+
 function render() {
   const hasItems = tableItems.length > 0;
   if (!isGuest) document.getElementById('host-empty-card').classList.toggle('hidden', hasItems);
   ['items-card', 'celebration-card', 'cover-card', 'summary-section'].forEach(id => document.getElementById(id).classList.toggle('hidden', !hasItems));
   if (!isGuest) document.getElementById('tax-card').classList.toggle('hidden', !hasItems);
 
-  const activePerson = diners.find(d => d.id === activeDinerId) || diners[0];
-  if (activePerson) activeDinerId = activePerson.id;
-  document.getElementById('active-claimer-label').textContent = `Claiming as: ${activePerson ? activePerson.name : ''}`;
+  const activePerson = isGuest
+    ? diners.find(d => d.id === activeDinerId)
+    : (diners.find(d => d.id === activeDinerId) || diners[0]);
+  if (!isGuest && activePerson) activeDinerId = activePerson.id;
+  document.getElementById('active-claimer-label').textContent = activePerson
+    ? `Claiming as: ${displayName(activePerson)}`
+    : "Enter your name first";
 
   const gSel = document.getElementById('guest-select');
-  if (gSel) gSel.innerHTML = diners.map(d => `<option value="${d.id}" ${d.id === activeDinerId ? 'selected' : ''}>${d.name}</option>`).join("");
+  if (gSel) gSel.innerHTML = diners.filter(d => d.id !== 1).map(d => `<option value="${d.id}" ${d.id === activeDinerId ? 'selected' : ''}>${displayName(d)}</option>`).join("");
   const pPills = document.getElementById('active-person-pills'); pPills.innerHTML = "";
-  if (!isGuest) diners.forEach(d => { const b = document.createElement('button'); b.className = `pill ${d.id === activeDinerId ? 'pill-green' : ''}`; b.textContent = d.name; b.onclick = () => { activeDinerId = d.id; render(); }; pPills.appendChild(b); });
+  if (!isGuest) diners.forEach(d => { const b = document.createElement('button'); b.className = `pill ${d.id === activeDinerId ? 'pill-green' : ''}`; b.textContent = displayName(d); b.onclick = () => { activeDinerId = d.id; render(); }; pPills.appendChild(b); });
 
   const mList = document.getElementById('master-items-list'); mList.innerHTML = "";
   tableItems.forEach(it => {
     const mine = it.claimers.includes(activeDinerId);
-    const names = it.claimers.map(cid => (diners.find(d => d.id === cid) || {}).name).filter(Boolean);
+    const names = it.claimers.map(cid => displayName(diners.find(d => d.id === cid))).filter(Boolean);
     const div = document.createElement('div'); div.className = `item-chip ${mine ? 'item-claimed' : ''}`;
     div.onclick = () => toggleItemClaim(it.id);
     div.innerHTML = `<div><div style="font-size:13px; font-weight:700;">${mine ? '✅ ' : '⬜ '}${it.n}</div><div style="font-size:11px; color:#64748b;">${names.length ? 'Claimed by: ' + names.join(', ') : 'Unclaimed — tap to select'}</div></div><div style="font-weight:800; font-size:14px;">$${it.p.toFixed(2)}</div>`;
@@ -549,20 +589,20 @@ function render() {
   }
 
   const hp = document.getElementById('honoree-pills'); hp.innerHTML = "";
-  diners.forEach(d => { const b = document.createElement('button'); b.className = `pill ${d.honoree ? 'pill-amber' : ''}`; b.textContent = d.honoree ? `✓ ${d.name}` : d.name; b.onclick = () => toggleHonoree(d.id); hp.appendChild(b); });
+  diners.forEach(d => { const b = document.createElement('button'); b.className = `pill ${d.honoree ? 'pill-amber' : ''}`; b.textContent = d.honoree ? `✓ ${displayName(d)}` : displayName(d); b.onclick = () => toggleHonoree(d.id); hp.appendChild(b); });
 
   const cb = document.getElementById('cover-buttons'); cb.innerHTML = "";
-  diners.forEach(d => { const act = vols.includes(d.id), b = document.createElement('button'); b.className = `pill ${act ? 'pill-dark' : ''}`; b.textContent = act ? `👑 ${d.name}` : d.name; b.onclick = () => toggleVol(d.id); cb.appendChild(b); });
+  diners.forEach(d => { const act = vols.includes(d.id), b = document.createElement('button'); b.className = `pill ${act ? 'pill-dark' : ''}`; b.textContent = act ? `👑 ${displayName(d)}` : displayName(d); b.onclick = () => toggleVol(d.id); cb.appendChild(b); });
 
   const st = document.getElementById('cover-status');
-  if (winnerId !== null) { st.classList.remove('hidden'); st.textContent = `👑 ${(diners.find(d => d.id === winnerId) || {}).name} covers the whole bill! ${reasonTxt ? '(' + reasonTxt + ')' : ''}`; }
+  if (winnerId !== null) { st.classList.remove('hidden'); st.textContent = `👑 ${displayName(diners.find(d => d.id === winnerId))} covers the whole bill! ${reasonTxt ? '(' + reasonTxt + ')' : ''}`; }
   else if (splitVols) { st.classList.remove('hidden'); st.textContent = `🤝 Split evenly ${vols.length} ways!`; }
   else st.classList.add('hidden');
 
   const dList = document.getElementById('diners-list'); dList.innerHTML = "";
   diners.forEach(d => {
     const amt = due[d.id] || 0;
-    const nameHtml = isGuest ? `<span style="font-weight:800; font-size:14px;">${d.name}</span>` : `<input type="text" value="${d.name}" onchange="renameDiner(${d.id},this.value)" style="font-weight:800; font-size:13px; border:1px dashed #cbd5e1; border-radius:6px; padding:2px 6px; width:125px;" />`;
+    const nameHtml = isGuest ? `<span style="font-weight:800; font-size:14px;">${displayName(d)}</span>` : `<input type="text" value="${d.name}" onchange="renameDiner(${d.id},this.value)" style="font-weight:800; font-size:13px; border:1px dashed #cbd5e1; border-radius:6px; padding:2px 6px; width:125px;" />`;
     dList.innerHTML += `<div class="card" style="padding:10px 12px;"><div style="display:flex; justify-content:space-between; align-items:center;"><div>${nameHtml}<div style="font-size:11px; color:#64748b; margin-top:2px;">Method: ${d.pay}</div></div><div style="font-weight:800; font-size:15px;">$${amt.toFixed(2)}</div></div></div>`;
   });
 }
@@ -582,8 +622,25 @@ async function openQRShare() {
 
 async function syncToServerIfLive() {
   if (!currentSessionId) return;
-  const payload = { merchantName, taxRate, tipRate, diners, tableItems, occasion, vols, winnerId, splitVols, reasonTxt };
-  try { await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: currentSessionId, ...payload }) }); } catch (e) {}
+  try {
+    if (isGuest && activeDinerId) {
+      const me = diners.find(d => d.id === activeDinerId);
+      const claimedItemIds = tableItems.filter(it => it.claimers.includes(activeDinerId)).map(it => it.id);
+      const r = await fetch(`/api/session/${currentSessionId}/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guest: me, claimedItemIds })
+      });
+      if (r.ok) applyLoadedState(await r.json());
+    } else if (!isGuest) {
+      const payload = { merchantName, taxRate, tipRate, diners, tableItems, occasion, vols, winnerId, splitVols, reasonTxt };
+      await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: currentSessionId, ...payload })
+      });
+    }
+  } catch (e) {}
 }
 
 function copyShareLink() { const i = document.getElementById('qr-share-url'); i.select(); navigator.clipboard?.writeText(i.value); alert("Guest link copied!"); }
@@ -605,20 +662,47 @@ function renderWallet() {
 function confirmDel() { wallet = wallet.filter(r => r.id !== delId); persistWallet(); document.getElementById('del-modal').classList.add('hidden'); renderWallet(); }
 function installQuickTreat() { alert("To install QuickTreat:\n• iPhone: Tap Share (□↑) -> Add to Home Screen\n• Android: Tap Menu (⋮) -> Install App"); }
 
+function applyLoadedState(loaded) {
+  merchantName = loaded.merchantName || merchantName;
+  taxRate = loaded.taxRate ?? taxRate;
+  tipRate = loaded.tipRate ?? tipRate;
+  diners = loaded.diners || diners;
+  tableItems = loaded.tableItems || [];
+  occasion = loaded.occasion || "None";
+  vols = loaded.vols || [];
+  winnerId = loaded.winnerId ?? null;
+  splitVols = loaded.splitVols || false;
+  reasonTxt = loaded.reasonTxt || "";
+  document.getElementById('merchant-sub').textContent = merchantName;
+}
+
 async function boot() {
-  applyRoleUI();
   const params = new URLSearchParams(window.location.search);
   const sid = params.get("s");
   let loaded = null;
-  if (sid) { currentSessionId = sid; try { const r = await fetch(`/api/session/${sid}`); if (r.ok) loaded = await r.json(); } catch (e) {} }
-  else if (window.location.hash.startsWith("#data=")) { try { loaded = JSON.parse(decodeURIComponent(atob(window.location.hash.slice(6)))); } catch (e) {} }
-  if (loaded) {
-    merchantName = loaded.merchantName; taxRate = loaded.taxRate; tipRate = loaded.tipRate;
-    diners = loaded.diners; tableItems = loaded.tableItems || []; occasion = loaded.occasion || "None";
-    vols = loaded.vols || []; winnerId = loaded.winnerId ?? null; splitVols = loaded.splitVols || false; reasonTxt = loaded.reasonTxt || "";
-    document.getElementById('merchant-sub').textContent = merchantName;
-    if (isGuest && diners.length > 1) activeDinerId = diners[diners.length - 1].id;
+  if (sid) {
+    currentSessionId = sid;
+    try { const r = await fetch(`/api/session/${sid}`); if (r.ok) loaded = await r.json(); } catch (e) {}
+  } else if (window.location.hash.startsWith("#data=")) {
+    try { loaded = JSON.parse(decodeURIComponent(atob(window.location.hash.slice(6)))); } catch (e) {}
   }
+
+  if (loaded) applyLoadedState(loaded);
+  applyRoleUI();
+
+  // Live 2-second sync so both Host and Guest phones update automatically
+  setInterval(async () => {
+    if (!currentSessionId) return;
+    try {
+      const r = await fetch(`/api/session/${currentSessionId}`);
+      if (r.ok) {
+        const fresh = await r.json();
+        applyLoadedState(fresh);
+        render();
+      }
+    } catch (e) {}
+  }, 2000);
+
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   render();
 }
