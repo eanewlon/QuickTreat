@@ -21,14 +21,10 @@ async def get_session(sid: str):
 @app.post("/api/session/{sid}/merge")
 async def merge_guest_update(sid: str, request: Request):
     if sid not in SESSIONS:
-        for key in ("vols", "winnerId", "splitVols", "reasonTxt"):
-    if key in patch:
-        session[key] = patch[key]
         return JSONResponse({"error": "Not found"}, status_code=404)
     patch = await request.json()
     session = SESSIONS[sid]
 
-    # Add or update the guest in diners list
     guest = patch.get("guest")
     if guest:
         existing = next((d for d in session["diners"] if d["id"] == guest["id"]), None)
@@ -37,7 +33,6 @@ async def merge_guest_update(sid: str, request: Request):
         else:
             session["diners"].append(guest)
 
-    # Update item claims for this guest
     claimed_ids = set(patch.get("claimedItemIds", []))
     gid = guest["id"] if guest else None
     if gid is not None:
@@ -46,6 +41,10 @@ async def merge_guest_update(sid: str, request: Request):
             if item["id"] in claimed_ids:
                 claimers.append(gid)
             item["claimers"] = claimers
+
+    for key in ("vols", "winnerId", "splitVols", "reasonTxt"):
+        if key in patch:
+            session[key] = patch[key]
 
     return JSONResponse(session)
 
