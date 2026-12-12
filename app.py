@@ -21,6 +21,9 @@ async def get_session(sid: str):
 @app.post("/api/session/{sid}/merge")
 async def merge_guest_update(sid: str, request: Request):
     if sid not in SESSIONS:
+        for key in ("vols", "winnerId", "splitVols", "reasonTxt"):
+    if key in patch:
+        session[key] = patch[key]
         return JSONResponse({"error": "Not found"}, status_code=404)
     patch = await request.json()
     session = SESSIONS[sid]
@@ -621,7 +624,19 @@ function render() {
   diners.forEach(d => { const b = document.createElement('button'); b.className = `pill ${d.honoree ? 'pill-amber' : ''}`; b.textContent = d.honoree ? `✓ ${displayName(d)}` : displayName(d); b.onclick = () => toggleHonoree(d.id); hp.appendChild(b); });
 
   const cb = document.getElementById('cover-buttons'); cb.innerHTML = "";
-  diners.forEach(d => { const act = vols.includes(d.id), b = document.createElement('button'); b.className = `pill ${act ? 'pill-dark' : ''}`; b.textContent = act ? `👑 ${displayName(d)}` : displayName(d); b.onclick = () => toggleVol(d.id); cb.appendChild(b); });
+  const coverCandidates = isGuest
+    ? diners.filter(d => d.id === activeDinerId)
+    : diners;
+  coverCandidates.forEach(d => {
+    const act = vols.includes(d.id);
+    const b = document.createElement('button');
+    b.className = `pill ${act ? 'pill-dark' : ''}`;
+    b.textContent = isGuest
+      ? (act ? `✓ Covering Whole Bill (${displayName(d)})` : `👑 Cover the Whole Bill (${displayName(d)})`)
+      : (act ? `👑 ${displayName(d)}` : displayName(d));
+    b.onclick = () => toggleVol(d.id);
+    cb.appendChild(b);
+  });
 
   const st = document.getElementById('cover-status');
   if (winnerId !== null) { st.classList.remove('hidden'); st.textContent = `👑 ${displayName(diners.find(d => d.id === winnerId))} covers the whole bill! ${reasonTxt ? '(' + reasonTxt + ')' : ''}`; }
@@ -666,7 +681,7 @@ async function syncToServerIfLive() {
       const r = await fetch(`/api/session/${currentSessionId}/merge`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ guest: me, claimedItemIds })
+        body: JSON.stringify({ guest: me, claimedItemIds, vols, winnerId, splitVols, reasonTxt })
       });
       if (r.ok) applyLoadedState(await r.json());
     } else if (!isGuest) {
