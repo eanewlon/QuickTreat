@@ -99,6 +99,20 @@ HTML_UI = r"""<!DOCTYPE html>
 </head>
 
 <body>
+<!-- FULL-SCREEN GUEST WELCOME GATE (Only visible thing until Guest taps Join) -->
+<div id="guest-gate-screen" class="hidden" style="min-height:100vh; background:#0f172a; display:flex; align-items:center; justify-content:center; padding:20px;">
+  <div style="background:#fff; width:100%; max-width:390px; border-radius:24px; padding:28px 22px; text-align:center; box-shadow:0 20px 50px rgba(0,0,0,0.4);">
+    <div style="font-size:38px; margin-bottom:10px;">👋</div>
+    <div style="font-size:20px; font-weight:800; color:#0f172a;">Welcome to the Table!</div>
+    <p id="gate-merchant-label" style="font-size:13px; color:#64748b; margin:6px 0 18px;">Enter your name to join the bill split:</p>
+    <input type="text" id="gate-name-input" placeholder="Your first name (e.g. Michelle)" class="input-sm" style="font-size:16px; padding:12px 14px; text-align:center; font-weight:700; margin-bottom:12px;" onkeydown="if(event.key==='Enter') submitGuestGate()" />
+    <button class="btn-primary" style="background:#10b981; font-size:15px; padding:14px;" onclick="submitGuestGate()">Join Table →</button>
+    <div id="gate-existing-box" class="hidden" style="margin-top:16px; padding-top:14px; border-top:1px solid #e2e8f0;">
+      <div style="font-size:11px; font-weight:700; color:#64748b; margin-bottom:8px;">Or tap your name if already added:</div>
+      <div id="gate-existing-pills" class="btn-row" style="justify-content:center;"></div>
+    </div>
+  </div>
+</div>
 <div class="app">
   <div class="topbar">
     <div>
