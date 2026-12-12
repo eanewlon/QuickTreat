@@ -71,13 +71,13 @@ async def pwa_manifest():
 @app.get("/sw.js")
 async def service_worker():
     sw_code = """
-    const CACHE = 'quicktreat-v9';
+    const CACHE = 'quicktreat-v10';
     self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.json']))); self.skipWaiting(); });
     self.addEventListener('activate', e => {
       e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
     });
     self.addEventListener('fetch', e => {
-      if (e.request.method !== 'GET') return;
+      if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
       e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request).then(r => r || caches.match('/'))));
     });
     """
@@ -496,8 +496,8 @@ function prepareMobileReceipt(file) {
 
 function parseReceiptText(raw) {
   document.getElementById('raw-ocr-debug').textContent = raw;
-  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
-  document.getElementById('scan-merchant').value = lines.slice(0, 3).find(l => /[a-zA-Z]{3,}/.test(l)) || "Scanned Receipt";
+  const rawStore = lines.slice(0, 3).find(l => /[a-zA-Z]{3,}/.test(l)) || "Scanned Receipt";
+  document.getElementById('scan-merchant').value = rawStore.replace(/[^\x20-\x7E]/g, '').trim() || "Scanned Receipt";
   scannedItems = [];
   const stop = /\b(subtotal|sub total|amount due|total due|grand total|total)\b/i;
   for (let i = 0; i < lines.length; i++) {
@@ -612,10 +612,10 @@ async function openQRShare() {
   const payload = { merchantName, taxRate, tipRate, diners, tableItems, occasion, vols, winnerId, splitVols, reasonTxt };
   let url = "";
   try {
-    const res = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    const { id } = await res.json(); currentSessionId = id;
-    url = `${window.location.origin}/?s=${id}&g=1`;
-  } catch (e) { url = `${window.location.origin}/?g=1#data=${btoa(encodeURIComponent(JSON.stringify(payload)))}`; }
+  const res = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const { id } = await res.json();
+  currentSessionId = id;
+  document.getElementById('merchant-sub').textContent = `${merchantName} | Live #${id}`;
   document.getElementById('qr-share-url').value = url;
   document.getElementById('qrcode-box').innerHTML = `<img src="/api/qr?url=${encodeURIComponent(url)}" style="width:185px; height:185px;" />`;
 }
@@ -663,7 +663,7 @@ function confirmDel() { wallet = wallet.filter(r => r.id !== delId); persistWall
 function installQuickTreat() { alert("To install QuickTreat:\n• iPhone: Tap Share (□↑) -> Add to Home Screen\n• Android: Tap Menu (⋮) -> Install App"); }
 
 function applyLoadedState(loaded) {
-  merchantName = loaded.merchantName || merchantName;
+  merchantName = (loaded.merchantName || merchantName).replace(/[^\x20-\x7E]/g, '').trim();
   taxRate = loaded.taxRate ?? taxRate;
   tipRate = loaded.tipRate ?? tipRate;
   diners = loaded.diners || diners;
@@ -713,7 +713,7 @@ boot();
 
 @app.get("/", response_class=HTMLResponse)
 async def home():
-    return HTML_UI
+    return HTMLResponse(content=HTML_UI, media_type="text/html; charset=utf-8")
 
 if __name__ == "__main__":
     uvicorn.run("app:app", host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
