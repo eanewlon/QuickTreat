@@ -43,9 +43,11 @@ async def pwa_manifest():
 @app.get("/sw.js")
 async def service_worker():
     sw_code = """
-    const CACHE = 'quicktreat-v2';
+    const CACHE = 'quicktreat-v4';
     self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.json']))); self.skipWaiting(); });
-    self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()); });
+    self.addEventListener('activate', e => {
+      e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+    });
     self.addEventListener('fetch', e => {
       if (e.request.method !== 'GET') return;
       e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request).then(r => r || caches.match('/'))));
@@ -62,7 +64,7 @@ HTML_UI = r"""<!DOCTYPE html>
 <link rel="manifest" href="/manifest.json" />
 <meta name="theme-color" content="#0f172a" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://jsdelivr.net"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #e5e7eb; color: #0f172a; }
@@ -95,6 +97,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 </style>
 </head>
+
 <body>
 <div class="app">
   <div class="topbar">
@@ -110,21 +113,17 @@ HTML_UI = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- MAIN SPLIT VIEW (Adapts automatically for Host vs. Guest) -->
   <div id="view-split" class="content">
-
-    <!-- GUEST-ONLY IDENTITY & WALLET DETECTOR BAR -->
     <div id="guest-panel" class="card card-indigo hidden">
       <div class="card-title" style="color:#3730a3;"><span>👋 Welcome to the Table!</span><span id="guest-due-badge" style="font-size:15px;">$0.00</span></div>
-      <div class="card-desc" style="color:#4338ca;">Select your name (or add yourself) and tap the items you ordered below:</div>
+      <div class="card-desc" style="color:#4338ca;">Select your name (or add yourself) and tap the items you ordered:</div>
       <div style="display:flex; gap:6px; margin-bottom:8px;">
-        <select id="guest-name" class="input-sm">
-          <option value="">Select your name...</option>
+        <select id="guest-select" onchange="selectGuestIdentity(this.value)" class="input-sm">
         </select>
         <input type="text" id="guest-new-name" placeholder="Or type your name..." class="input-sm" />
         <button class="pill pill-dark" onclick="joinAsNewGuest()">Join</button>
       </div>
-      <div style="border-top:1px solid #c7d2fe; padding-top:8px; margin-top:4px;">
+      <div style="border-top:1px solid #c7d2fe; padding-top:8px;">
         <div style="font-size:11px; font-weight:800; color:#3730a3; margin-bottom:6px;">💳 PAY HOST / DETECT PHONE WALLETS:</div>
         <div class="btn-row">
           <button class="pill pill-dark" onclick="scanPhoneWallets()">🔍 Scan Phone Wallets</button>
@@ -139,21 +138,19 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- HOST-ONLY QUICK START / SCAN PROMPT -->
     <div id="host-empty-card" class="card" style="text-align:center; padding:22px 14px;">
       <div style="font-size:28px; margin-bottom:6px;">🧾</div>
       <div style="font-size:15px; font-weight:800;">Start a New Bill Split</div>
-      <p style="font-size:12px; color:#64748b; margin:4px 0 12px;">Snap any restaurant or store receipt, or add items manually below.</p>
+      <p style="font-size:12px; color:#64748b; margin:4px 0 12px;">Snap any restaurant or store receipt, or add items manually.</p>
       <button class="btn-primary" style="background:#10b981;" onclick="openScanner()">📸 Scan Receipt Camera</button>
     </div>
 
-    <!-- MASTER ITEM CHECKLIST (Visible to BOTH Host & Guests!) -->
     <div id="items-card" class="card hidden">
       <div class="card-title">
         <span>📋 Receipt Items (Tap to Claim)</span>
         <span id="active-claimer-label" style="font-size:11px; color:#10b981;">Claiming as: You (Host)</span>
       </div>
-      <div class="card-desc">Tap an item to assign it to the active person (tap again to share or unclaim):</div>
+      <div class="card-desc">Tap an item to claim it (tap again to share or unclaim):</div>
       <div id="active-person-pills" class="btn-row" style="margin-bottom:8px;"></div>
       <div id="master-items-list"></div>
       <div id="host-add-item-row" style="display:flex; gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid #f1f5f9;">
@@ -163,7 +160,6 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- CELEBRATION / TREAT BANNER -->
     <div id="celebration-card" class="card card-amber hidden">
       <div class="card-title" style="color:#92400e;"><span>🎉 Celebrating Someone? (Free)</span><span id="occ-label">None</span></div>
       <div class="btn-row">
@@ -177,13 +173,13 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- COVER WHOLE BILL / CHECK-FIGHT -->
     <div id="cover-card" class="card hidden">
       <div class="card-title"><span>👑 Cover the Whole Bill</span></div>
       <div class="card-desc">Tap anyone volunteering to pick up the entire check:</div>
       <div id="cover-buttons" class="btn-row"></div>
       <div id="cover-status" class="hidden" style="margin-top:8px; padding:8px; border-radius:8px; background:#ecfdf5; color:#065f46; font-size:12px; font-weight:700;"></div>
     </div>
+
 <!-- TAX & TIP SETTINGS (Host Only) -->
     <div id="tax-card" class="card hidden">
       <div class="card-title"><span>🧮 Tax & Tip Settings</span><span id="tax-tip-summary" style="color:#4f46e5;">8.73% Tax • 20% Tip</span></div>
@@ -233,7 +229,7 @@ HTML_UI = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- MODALS: SCANNER, QR SHARE, CHECK-FIGHT, DELETE WARNING -->
+<!-- MODALS -->
 <div id="scan-modal" class="modal-bg hidden"><div class="modal"><div style="display:flex; justify-content:space-between;"><span style="font-size:11px; font-weight:800; color:#065f46; background:#d1fae5; padding:3px 9px; border-radius:99px;">📸 OFFLINE RECEIPT OCR</span><button onclick="document.getElementById('scan-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><input type="file" id="receipt-file" accept="image/*" capture="environment" class="hidden" onchange="processReceiptImage(event)" /><button class="btn-primary" style="margin-top:12px; background:#10b981;" onclick="document.getElementById('receipt-file').click()">📷 Snap Receipt Photo</button><div id="ocr-progress" class="hidden" style="margin-top:10px; padding:10px; background:#f1f5f9; border-radius:10px; font-size:12px; font-weight:700; text-align:center;"></div><div id="scanned-editor" class="hidden" style="margin-top:10px;"><input type="text" id="scan-merchant" class="input-sm" placeholder="Store / Restaurant Name" style="margin-bottom:8px; font-weight:700;" /><div id="scanned-items-box" style="max-height:170px; overflow-y:auto;"></div><div style="display:flex; gap:6px; margin-top:8px;"><input type="text" id="add-item-name" class="input-sm" placeholder="Item name (optional)" style="flex:2;" /><input type="number" id="add-item-price" class="input-sm" placeholder="$0.00" step="0.01" style="flex:1;" /><button class="pill pill-dark" onclick="addManualScanItem()">+</button></div><details style="margin-top:8px; font-size:11px;"><summary style="cursor:pointer; font-weight:700;">🔍 Raw Scanned Text</summary><pre id="raw-ocr-debug" style="white-space:pre-wrap; background:#f1f5f9; padding:6px; border-radius:6px; max-height:90px; overflow-y:auto;"></pre></details><button class="btn-primary" style="margin-top:10px;" onclick="applyScannedReceipt()">✓ Load Items to Table</button></div></div></div>
 <div id="qr-modal" class="modal-bg hidden"><div class="modal" style="text-align:center;"><div style="display:flex; justify-content:space-between;"><span id="qr-mode-badge" style="font-size:11px; font-weight:800; color:#3730a3; background:#eef2ff; padding:3px 9px; border-radius:99px;">📲 GUEST QR LINK</span><button onclick="document.getElementById('qr-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><div style="font-size:15px; font-weight:800; margin-top:8px;">Friends Scan to Claim Their Items</div><div id="qrcode-box" style="display:flex; justify-content:center; margin:14px auto; padding:10px; border:1px solid #e2e8f0; border-radius:14px; width:fit-content;"></div><input type="text" id="qr-share-url" readonly class="input-sm" style="text-align:center; font-size:11px; margin-bottom:8px;" /><button class="btn-primary" onclick="copyShareLink()">📋 Copy Guest Link</button></div></div>
 <div id="cf-modal" class="modal-bg hidden"><div class="modal"><div style="display:flex; justify-content:space-between;"><span style="font-size:11px; font-weight:800; color:#e11d48; background:#ffe4e6; padding:3px 9px; border-radius:99px;">⚔️ CHECK-FIGHT!</span><button onclick="document.getElementById('cf-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><div id="cf-title" style="font-size:15px; font-weight:800; margin-top:6px;"></div><div id="cf-reasons" style="max-height:210px; overflow-y:auto; margin-top:6px;"></div><div class="modal-actions"><button id="cf-split-btn" class="pill" style="padding:10px; font-weight:800;" onclick="resolveSplit()">🤝 Split</button><button id="cf-rand-btn" class="pill pill-dark" style="padding:10px; font-weight:800; background:#4f46e5;" onclick="resolveRandom()">🎲 Coin Flip</button></div><div id="cf-anim" class="hidden" style="margin-top:8px; text-align:center; padding:8px; background:#eef2ff; color:#3730a3; border-radius:8px; font-weight:800;"></div></div></div>
@@ -244,7 +240,7 @@ const isGuest = new URLSearchParams(window.location.search).get("g") === "1";
 let merchantName = "New Receipt", taxRate = 0.08725, tipRate = 0.20;
 let diners = [{ id: 1, name: "You (Host)", honoree: false, pay: "Card", cash: 0 }];
 let activeDinerId = 1;
-let tableItems = []; // Each item: { id, n, p, claimers: [dinerId, ...] }
+let tableItems = [];
 let occasion = "None", vols = [], winnerId = null, splitVols = false, reasonTxt = "", delId = null;
 let wallet = JSON.parse(localStorage.getItem('qt_wallet') || '[]');
 const reasons = ["💼 Company reimbursement", "🧾 Tax write-off", "💳 Credit card points", "🎂 My celebration treat", "🤝 You got it last time"];
@@ -281,25 +277,19 @@ function joinAsNewGuest() {
   diners.push({ id: newId, name, honoree: false, pay: "Venmo", cash: 0 });
   activeDinerId = newId;
   inp.value = "";
-  syncToServerIfLive();
-  render();
+  syncToServerIfLive(); render();
 }
 
-function selectGuestIdentity(id) {
-  activeDinerId = parseInt(id);
-  render();
-}
+function selectGuestIdentity(id) { activeDinerId = parseInt(id); render(); }
 
 function scanPhoneWallets() {
   const box = document.getElementById('detected-wallets');
   box.classList.remove('hidden');
   const ua = navigator.userAgent || "";
-  const isIOS = /iPhone|iPad|iPod/i.test(ua);
-  const isAndroid = /Android/i.test(ua);
   const due = document.getElementById('guest-due-badge').textContent.replace('$', '');
   let btns = [];
-  if (isIOS) btns.push(`<a href="sms:&body=Sending%20$${due}%20for%20${encodeURIComponent(merchantName)}" class="pill pill-dark" style="text-decoration:none;">🍎 Apple Cash</a>`);
-  if (isAndroid) btns.push(`<a href="https://google.com" target="_blank" class="pill pill-dark" style="text-decoration:none;">🤖 Google Wallet</a>`);
+  if (/iPhone|iPad|iPod/i.test(ua)) btns.push(`<a href="sms:&body=Sending%20$${due}%20for%20${encodeURIComponent(merchantName)}" class="pill pill-dark" style="text-decoration:none;">🍎 Apple Cash</a>`);
+  if (/Android/i.test(ua)) btns.push(`<a href="https://google.com" target="_blank" class="pill pill-dark" style="text-decoration:none;">🤖 Google Wallet</a>`);
   btns.push(`<a href="venmo://paycharge?txn=pay&amount=${due}&note=${encodeURIComponent(merchantName)}" class="pill" style="text-decoration:none;">💙 Venmo</a>`);
   btns.push(`<a href="https://cash.app" target="_blank" class="pill" style="text-decoration:none;">💚 Cash App</a>`);
   btns.push(`<a href="https://paypal.com" target="_blank" class="pill" style="text-decoration:none;">🅿️ PayPal</a>`);
@@ -311,26 +301,22 @@ function setGuestPay(method) {
   const me = diners.find(d => d.id === activeDinerId);
   if (me) me.pay = method;
   document.getElementById('guest-cash-box').classList.toggle('hidden', method !== 'Cash');
-  syncToServerIfLive();
-  render();
+  syncToServerIfLive(); render();
 }
 
 function updateGuestCash(val) {
   const me = diners.find(d => d.id === activeDinerId);
   if (me) me.cash = parseFloat(val) || 0;
-  syncToServerIfLive();
-  render();
+  syncToServerIfLive(); render();
 }
+
 function toggleItemClaim(itemId) {
   const item = tableItems.find(i => i.id === itemId);
   if (!item) return;
-  if (item.claimers.includes(activeDinerId)) {
-    item.claimers = item.claimers.filter(id => id !== activeDinerId);
-  } else {
-    item.claimers.push(activeDinerId);
-  }
-  syncToServerIfLive();
-  render();
+  item.claimers = item.claimers.includes(activeDinerId)
+    ? item.claimers.filter(id => id !== activeDinerId)
+    : [...item.claimers, activeDinerId];
+  syncToServerIfLive(); render();
 }
 
 function quickAddItem() {
@@ -346,8 +332,7 @@ function quickAddItem() {
 function addDiner() {
   const newId = Date.now();
   diners.push({ id: newId, name: `Person ${diners.length + 1}`, honoree: false, pay: "Venmo", cash: 0 });
-  activeDinerId = newId;
-  render();
+  activeDinerId = newId; render();
 }
 
 function renameDiner(id, val) {
@@ -392,338 +377,114 @@ function resolveRandom() {
   const anim = document.getElementById('cf-anim'); anim.classList.remove('hidden'); let t = 0;
   const iv = setInterval(() => { anim.textContent = `🎯 ${diners.find(d => d.id === vols[t % vols.length]).name}`; if (++t > 10) { clearInterval(iv); winnerId = vols[Math.floor(Math.random() * vols.length)]; splitVols = false; reasonTxt = "Won Tie-Breaker!"; document.getElementById('cf-modal').classList.add('hidden'); syncToServerIfLive(); render(); } }, 85);
 }
-
 async function processReceiptImage(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-  const prog = document.getElementById('ocr-progress');
-  prog.classList.remove('hidden');
-  prog.textContent = "⏳ Optimizing photo on device...";
-
-  if (typeof Tesseract === "undefined") {
-    prog.textContent = "⚠️ Offline OCR engine not loaded. Add items manually:";
-    document.getElementById('scanned-editor').classList.remove('hidden');
-    return;
-  }
-
+  const file = e.target.files[0]; if (!file) return;
+  const prog = document.getElementById('ocr-progress'); prog.classList.remove('hidden'); prog.textContent = "⏳ Reading receipt offline...";
   try {
     const safeImg = await prepareMobileReceipt(file);
-    const worker = await Tesseract.createWorker('eng', 1, {
-      logger: m => {
-        if (m.status === 'recognizing text') {
-          prog.textContent = `⏳ Reading receipt offline... ${Math.round(m.progress * 100)}%`;
-        }
-      }
-    });
-    const { data: { text } } = await worker.recognize(safeImg);
-    await worker.terminate();
-
-    parseReceiptText(text);
-    prog.classList.add('hidden');
-    document.getElementById('scanned-editor').classList.remove('hidden');
-  } catch (err) {
-    prog.textContent = `⚠️ Error (${err.message || err}) — enter items manually below:`;
-    document.getElementById('scanned-editor').classList.remove('hidden');
-  }
+    const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') prog.textContent = `⏳ Reading... ${Math.round(m.progress * 100)}%`; } });
+    const { data: { text } } = await worker.recognize(safeImg); await worker.terminate();
+    parseReceiptText(text); prog.classList.add('hidden'); document.getElementById('scanned-editor').classList.remove('hidden');
+  } catch (err) { prog.textContent = "⚠️ Enter items below:"; document.getElementById('scanned-editor').classList.remove('hidden'); }
 }
 
 function prepareMobileReceipt(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxW = 1000;
-        const scale = img.width > maxW ? maxW / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const d = imgData.data;
-        for (let i = 0; i < d.length; i += 4) {
-          const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          const boosted = Math.min(255, Math.max(0, (g - 128) * 1.4 + 128));
-          d[i] = d[i + 1] = d[i + 2] = boosted;
-        }
-        ctx.putImageData(imgData, 0, 0);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.80);
-        lastReceiptPhoto = dataUrl;
-        resolve(dataUrl);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        const scale = img.width > 1200 ? 1200 / img.width : 1, c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, c.width, c.height);
+        const dUrl = c.toDataURL('image/jpeg', 0.82); lastReceiptPhoto = dUrl; res(dUrl);
       };
-      img.onerror = () => reject(new Error("Image decode failed"));
-      img.src = reader.result;
+      img.onerror = rej; img.src = r.result;
     };
-    reader.onerror = () => reject(new Error("File read failed"));
-    reader.readAsDataURL(file);
+    r.readAsDataURL(file);
   });
 }
 
-function parseReceiptText(rawText) {
-  const debugBox = document.getElementById('raw-ocr-debug');
-  if (debugBox) debugBox.textContent = rawText;
-
-  const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
-  const storeLine = lines.slice(0, 4).find(l => /[a-zA-Z]{3,}/.test(l) && !/\d{3}[-.\s]\d{3}/.test(l));
-  document.getElementById('scan-merchant').value = storeLine || "Scanned Receipt";
-
+function parseReceiptText(raw) {
+  document.getElementById('raw-ocr-debug').textContent = raw;
+  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
+  document.getElementById('scan-merchant').value = lines.slice(0, 3).find(l => /[a-zA-Z]{3,}/.test(l)) || "Scanned Receipt";
   scannedItems = [];
-  const stopWords = /\b(subtotal|sub total|sub-total|amount due|balance due|total due|grand total|total)\b/i;
-  const noiseWords = /\b(reg\b|was\b|you saved|savings|account|inv\b|invoice|order\b|table\b|server\b|guest\b|check\b|station|cashier|clerk|tel|fax|www\.|http)/i;
-  const discountWords = /\b(disc|discount|coupon|promo|void|off)\b/i;
-
+  const stop = /\b(subtotal|sub total|amount due|total due|grand total|total)\b/i;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-
-    // 1. Stop scanning once we reach the receipt's totals section
-    if (stopWords.test(line) && !discountWords.test(line)) break;
-
-    // 2. Skip header metadata, phone numbers, dates, and informational "Reg/Was" price lines
-    if (noiseWords.test(line) || /\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/.test(line)) continue;
-
-    // 3. Handle universal discounts/credits (leading "-1.50" or trailing "1.50-")
-    const negMatch = line.match(/(?:-\s*\$?(\d{1,4}[.,]\d{2})|\$?(\d{1,4}[.,]\d{2})\s*-)(?:\s*[a-zA-Z]{0,3})?$/);
-    if ((negMatch || discountWords.test(line)) && scannedItems.length > 0) {
-      const rawDisc = negMatch ? (negMatch[1] || negMatch[2]) : (line.match(/(\d{1,4}[.,]\d{2})/) || [])[1];
-      if (rawDisc) {
-        const discAmt = parseFloat(rawDisc.replace(',', '.'));
-        const prev = scannedItems[scannedItems.length - 1];
-        if (discAmt > 0 && discAmt <= prev.p) {
-          prev.p = Math.round((prev.p - discAmt) * 100) / 100;
-        }
-      }
-      continue;
-    }
-
-    // 4. Strip percentages (e.g. "8.725%") so they aren't mistaken for prices, then find currency amounts
-    const cleanedLine = line.replace(/\d+(\.\d+)?\s*%/g, '');
-    const normalized = cleanedLine.replace(/(\d{1,4})[.,\s](\d{2})(?=\s*[a-zA-Z]{0,3}$)/g, '$1.$2');
-    const prices = [...normalized.matchAll(/\$?\b(\d{1,4}\.\d{2})\b/g)];
-
-    if (prices.length > 0) {
-      const price = parseFloat(prices[prices.length - 1][1]);
-      let name = normalized.slice(0, prices[0].index).replace(/[^a-zA-Z0-9\s\-&',./]/g, '').trim();
-      name = name.replace(/^\d{4,}\s*/, '').replace(/\b\d+\s*@\s*$/, '').trim();
-
-      // If the price line had no letters (multi-line receipt layout), look 1 line above for the item name
-      if (!/[a-zA-Z]{2,}/.test(name) && i > 0 && !noiseWords.test(lines[i - 1])) {
-        const prevClean = lines[i - 1].replace(/^\d{4,}\s*/, '').replace(/[^a-zA-Z0-9\s\-&',./]/g, '').trim();
-        if (/[a-zA-Z]{2,}/.test(prevClean)) name = prevClean;
-      }
-
-      if (/[a-zA-Z]{2,}/.test(name) && price > 0 && price < 5000) {
-        scannedItems.push({ n: name, p: price, ownerIdx: 0 });
-      }
-    }
+    if (stop.test(lines[i])) break;
+    const m = lines[i].replace(/(\d{1,4})[.,\s](\d{2})(?=\s*[a-zA-Z]{0,3}$)/g, '$1.$2').match(/^(.+?)\s+\$?(\d{1,4}\.\d{2})/);
+    if (m && /[a-zA-Z]{2,}/.test(m[1])) scannedItems.push({ n: m[1].replace(/^\d+\s+/, '').trim(), p: parseFloat(m[2]) });
   }
-
-  if (scannedItems.length === 0) scannedItems.push({ n: "Item 1 (Tap to Edit)", p: 0.00, ownerIdx: 0 });
-  renderScannedItems();
+  if (!scannedItems.length) scannedItems.push({ n: "Item 1", p: 0.00 });
+  renderScannedEditor();
 }
 
-function renderScannedItems() {
-  const box = document.getElementById('scanned-items-box');
-  box.innerHTML = "";
-  scannedItems.forEach((item, idx) => {
-    const owner = diners[item.ownerIdx % diners.length];
-    const row = document.createElement('div');
-    row.className = "scan-item";
-    row.style.gap = "6px";
-    row.innerHTML = `
-      <input type="text" value="${item.n}" onchange="scannedItems[${idx}].n = this.value"
-        style="flex:2; border:1px solid #e2e8f0; border-radius:6px; padding:4px 6px; font-size:12px; font-weight:600;" />
-      <input type="number" step="0.01" value="${item.p.toFixed(2)}" onchange="scannedItems[${idx}].p = parseFloat(this.value) || 0"
-        style="width:68px; border:1px solid #e2e8f0; border-radius:6px; padding:4px 6px; font-size:12px; font-weight:700; text-align:right;" />
-      <button class="pill pill-dark" style="padding:4px 8px; font-size:11px; white-space:nowrap;" onclick="cycleScanOwner(${idx})">${owner.name} ↻</button>
-      <button onclick="scannedItems.splice(${idx}, 1); renderScannedItems();" style="border:none; background:none; color:#e11d48; font-weight:800; cursor:pointer;">✕</button>
-    `;
-    box.appendChild(row);
-  });
+function renderScannedEditor() {
+  const b = document.getElementById('scanned-items-box'); b.innerHTML = "";
+  scannedItems.forEach((it, idx) => { b.innerHTML += `<div style="display:flex; gap:6px; margin-top:6px;"><input type="text" value="${it.n}" onchange="scannedItems[${idx}].n=this.value" class="input-sm" style="flex:2;" /><input type="number" step="0.01" value="${it.p.toFixed(2)}" onchange="scannedItems[${idx}].p=parseFloat(this.value)||0" class="input-sm" style="width:72px;" /><button onclick="scannedItems.splice(${idx},1);renderScannedEditor();" style="border:none;background:none;color:#e11d48;font-weight:800;">✕</button></div>`; });
 }
-
-function cycleScanOwner(idx) { scannedItems[idx].ownerIdx = (scannedItems[idx].ownerIdx + 1) % diners.length; renderScannedItems(); }
 
 function addManualScanItem() {
-  const nameInput = document.getElementById('add-item-name');
-  const priceInput = document.getElementById('add-item-price');
-  const p = parseFloat(priceInput.value);
-  if (isNaN(p) || p <= 0) return;
-
-  // If left blank on a handwritten ticket, auto-label as "Item #X" for rapid entry
-  const n = nameInput.value.trim() || `Item #${scannedItems.length + 1}`;
-  scannedItems.push({ n, p, ownerIdx: 0 });
-  nameInput.value = "";
-  priceInput.value = "";
-  priceInput.focus(); // Keeps the numeric keypad open for the next handwritten price!
-  renderScannedItems();
+  const n = document.getElementById('add-item-name').value.trim() || `Item #${scannedItems.length + 1}`;
+  const p = parseFloat(document.getElementById('add-item-price').value); if (isNaN(p) || p <= 0) return;
+  scannedItems.push({ n, p }); document.getElementById('add-item-name').value = ""; document.getElementById('add-item-price').value = ""; renderScannedEditor();
 }
-
 
 function applyScannedReceipt() {
-  merchantName = document.getElementById('scan-merchant').value.trim() || "Scanned Receipt";
+  merchantName = document.getElementById('scan-merchant').value.trim() || "Receipt";
   document.getElementById('merchant-sub').textContent = merchantName;
-  diners.forEach(d => d.items = []);
-  scannedItems.forEach(item => diners[item.ownerIdx % diners.length].items.push({ n: item.n, p: item.p }));
-
-  // Auto-set 0% tip if the merchant looks like a retail/hardware/grocery store
-  if (/(bomgaars|walmart|target|lowes|home depot|grocery|market|hardware|auto|tractor)/i.test(merchantName)) {
-    setTipPreset(0);
-  }
-  closeScanner();
+  tableItems = scannedItems.map((it, idx) => ({ id: Date.now() + idx, n: it.n, p: it.p, claimers: [] }));
+  if (/(mcdonald|wendy|burger king|taco bell|bomgaars|walmart|target|lowes|home depot|grocery)/i.test(merchantName)) setTipPreset(0);
+  document.getElementById('scan-modal').classList.add('hidden');
   render();
 }
-
-function switchTab(t) {
-  document.getElementById('view-split').classList.toggle('hidden', t !== 'split');
-  document.getElementById('view-wallet').classList.toggle('hidden', t !== 'wallet');
-  document.getElementById('tab-split').className = t === 'split' ? 'nav-active' : 'nav-idle';
-  document.getElementById('tab-wallet').className = t === 'wallet' ? 'nav-active' : 'nav-idle';
-  if (t === 'wallet') renderWallet();
-}
-
-function setOccasion(o) {
-  occasion = o; document.getElementById('occ-label').textContent = o;
-  document.getElementById('honoree-box').classList.toggle('hidden', o === 'None');
-  if (o === 'None') diners.forEach(d => d.honoree = false);
-  render();
-}
-
-function toggleHonoree(id) {
-  const d = diners.find(x => x.id === id);
-  if (!d.honoree && diners.filter(x => x.honoree).length >= 2) return alert("Free Celebration Mode covers an individual or couple (up to 2)!");
-  d.honoree = !d.honoree; render();
-}
-
-function toggleVol(id) {
-  splitVols = false; reasonTxt = "";
-  if (vols.includes(id)) { vols = vols.filter(v => v !== id); winnerId = vols.length === 1 ? vols[0] : null; }
-  else { vols.push(id); if (vols.length === 1) winnerId = id; else { winnerId = null; openCF(); } }
-  render();
-}
-
-function openCF() {
-  const c = vols.length;
-  document.getElementById('cf-title').textContent = `${c}-Way Check-Fight (${vols.map(i => diners.find(d => d.id === i).name).join(", ")})`;
-  document.getElementById('cf-anim').classList.add('hidden');
-  document.getElementById('cf-split-btn').textContent = c === 2 ? "🤝 Split 50/50" : `🤝 Split ${c} Ways`;
-  document.getElementById('cf-rand-btn').textContent = c === 2 ? "🎲 Coin Flip" : `🎡 Random Draw (${c})`;
-  const box = document.getElementById('cf-reasons'); box.innerHTML = "";
-  vols.forEach(vId => {
-    const p = diners.find(d => d.id === vId), div = document.createElement('div'); div.className = "claim-box";
-    div.innerHTML = `<div style="font-size:12px; font-weight:800; margin-bottom:4px;">${p.name}'s Claim:</div>`;
-    reasons.forEach(r => {
-      const b = document.createElement('button'); b.className = "reason-btn"; b.textContent = r;
-      b.onclick = () => { winnerId = vId; splitVols = false; reasonTxt = r; closeCF(); render(); };
-      div.appendChild(b);
-    });
-    box.appendChild(div);
-  });
-  document.getElementById('cf-modal').classList.remove('hidden');
-}
-
-function closeCF() { document.getElementById('cf-modal').classList.add('hidden'); }
-function resolveSplit() { splitVols = true; winnerId = null; reasonTxt = `Split ${vols.length} ways`; closeCF(); render(); }
-function resolveRandom() {
-  const anim = document.getElementById('cf-anim'); anim.classList.remove('hidden'); let t = 0;
-  const iv = setInterval(() => {
-    anim.textContent = `🎯 Picking... ${diners.find(d => d.id === vols[t % vols.length]).name}`;
-    if (++t > 10) { clearInterval(iv); winnerId = vols[Math.floor(Math.random() * vols.length)]; splitVols = false; reasonTxt = "Won Random Tie-Breaker!"; closeCF(); render(); }
-  }, 85);
-}
-
-function cyclePay(id) {
-  const m = ["Venmo", "Cash", "IOU", "Card"], d = diners.find(x => x.id === id);
-  d.pay = m[(m.indexOf(d.pay) + 1) % m.length];
-  if (d.pay === "Cash" && d.cash === 0) d.cash = 40;
-  render();
-}
-
-async function openQRShare() {
-  document.getElementById('qr-modal').classList.remove('hidden');
-  const qrBox = document.getElementById('qrcode-box');
-  qrBox.innerHTML = "<div style='font-size:12px; color:#64748b; padding:20px;'>Generating QR...</div>";
-  const badge = document.getElementById('qr-mode-badge');
-
-  const payload = { merchantName, taxRate, tipRate, diners, occasion, vols, winnerId, splitVols, reasonTxt };
-  let shareUrl = "";
-
-  try {
-    const res = await fetch("/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) throw new Error("Offline");
-    const { id } = await res.json();
-    shareUrl = `${window.location.origin}/?s=${id}`;
-    badge.textContent = "🟢 LIVE TABLE SYNC QR";
-  } catch (e) {
-    const encoded = btoa(encodeURIComponent(JSON.stringify(payload)));
-    shareUrl = `${window.location.origin}/#data=${encoded}`;
-    badge.textContent = "📴 OFFLINE ZERO-SIGNAL QR";
-  }
-
-  document.getElementById('qr-share-url').value = shareUrl;
-  qrBox.innerHTML = `<img src="/api/qr?url=${encodeURIComponent(shareUrl)}" alt="Table QR Code" style="width:190px; height:190px; display:block;" />`;
-}
-
-function copyShareLink() {
-  const input = document.getElementById('qr-share-url');
-  input.select();
-  navigator.clipboard?.writeText(input.value);
-  alert("Table link copied! Send via text or AirDrop.");
-}
-
-async function loadSharedSessionOnBoot() {
-  const params = new URLSearchParams(window.location.search);
-  const sid = params.get("s");
-  let loaded = null;
-
-  if (sid) {
-    try {
-      const res = await fetch(`/api/session/${sid}`);
-      if (res.ok) loaded = await res.json();
-    } catch (e) {}
-  } else if (window.location.hash.startsWith("#data=")) {
-    try {
-      loaded = JSON.parse(decodeURIComponent(atob(window.location.hash.slice(6))));
-    } catch (e) {}
-  }
-
-  if (loaded) {
-    merchantName = loaded.merchantName || merchantName;
-    taxRate = loaded.taxRate ?? taxRate;
-    tipRate = loaded.tipRate ?? tipRate;
-    diners = loaded.diners || diners;
-    occasion = loaded.occasion || "None";
-    vols = loaded.vols || [];
-    winnerId = loaded.winnerId ?? null;
-    splitVols = loaded.splitVols || false;
-    reasonTxt = loaded.reasonTxt || "";
-    document.getElementById('merchant-sub').textContent = merchantName;
-    document.getElementById('tax-input').value = (taxRate * 100).toFixed(3).replace(/\.?0+$/, '');
-    document.getElementById('tip-input').value = Math.round(tipRate * 100);
-    render();
-  }
-}
-loadSharedSessionOnBoot();
 
 function render() {
-  const raw = diners.map(d => ({ id: d.id, tot: d.items.reduce((a, i) => a + i.p, 0) * (1 + taxRate + tipRate) }));
-  const grand = raw.reduce((a, r) => a + r.tot, 0);
-  document.getElementById('grand-total').textContent = `Total: $${grand.toFixed(2)}`;
-  let due = {}; diners.forEach(d => due[d.id] = 0);
+  const hasItems = tableItems.length > 0;
+  if (!isGuest) document.getElementById('host-empty-card').classList.toggle('hidden', hasItems);
+  ['items-card', 'celebration-card', 'cover-card', 'summary-section'].forEach(id => document.getElementById(id).classList.toggle('hidden', !hasItems));
+  if (!isGuest) document.getElementById('tax-card').classList.toggle('hidden', !hasItems);
 
-  if (winnerId !== null) due[winnerId] = grand;
-  else if (splitVols && vols.length) vols.forEach(v => due[v] = grand / vols.length);
+  const activePerson = diners.find(d => d.id === activeDinerId) || diners[0];
+  if (activePerson) activeDinerId = activePerson.id;
+  document.getElementById('active-claimer-label').textContent = `Claiming as: ${activePerson ? activePerson.name : ''}`;
+
+  const gSel = document.getElementById('guest-select');
+  if (gSel) gSel.innerHTML = diners.map(d => `<option value="${d.id}" ${d.id === activeDinerId ? 'selected' : ''}>${d.name}</option>`).join("");
+  const pPills = document.getElementById('active-person-pills'); pPills.innerHTML = "";
+  if (!isGuest) diners.forEach(d => { const b = document.createElement('button'); b.className = `pill ${d.id === activeDinerId ? 'pill-green' : ''}`; b.textContent = d.name; b.onclick = () => { activeDinerId = d.id; render(); }; pPills.appendChild(b); });
+
+  const mList = document.getElementById('master-items-list'); mList.innerHTML = "";
+  tableItems.forEach(it => {
+    const mine = it.claimers.includes(activeDinerId);
+    const names = it.claimers.map(cid => (diners.find(d => d.id === cid) || {}).name).filter(Boolean);
+    const div = document.createElement('div'); div.className = `item-chip ${mine ? 'item-claimed' : ''}`;
+    div.onclick = () => toggleItemClaim(it.id);
+    div.innerHTML = `<div><div style="font-size:13px; font-weight:700;">${mine ? '✅ ' : '⬜ '}${it.n}</div><div style="font-size:11px; color:#64748b;">${names.length ? 'Claimed by: ' + names.join(', ') : 'Unclaimed — tap to select'}</div></div><div style="font-weight:800; font-size:14px;">$${it.p.toFixed(2)}</div>`;
+    mList.appendChild(div);
+  });
+
+  let subMap = {}; diners.forEach(d => subMap[d.id] = 0);
+  tableItems.forEach(it => { if (it.claimers.length > 0) { const s = it.p / it.claimers.length; it.claimers.forEach(cid => { if (subMap[cid] !== undefined) subMap[cid] += s; }); } });
+  const mult = 1 + taxRate + tipRate;
+  const grand = tableItems.reduce((a, it) => a + it.p, 0) * mult;
+  document.getElementById('grand-total').textContent = `Total: $${grand.toFixed(2)}`;
+
+  let due = {}; diners.forEach(d => due[d.id] = subMap[d.id] * mult);
+  if (winnerId !== null) { diners.forEach(d => due[d.id] = 0); due[winnerId] = grand; }
+  else if (splitVols && vols.length) { diners.forEach(d => due[d.id] = 0); vols.forEach(v => due[v] = grand / vols.length); }
   else {
-    const freeTot = raw.filter(r => diners.find(d => d.id === r.id).honoree).reduce((a, b) => a + b.tot, 0);
-    const payers = raw.filter(r => !diners.find(d => d.id === r.id).honoree);
-    const extra = payers.length ? freeTot / payers.length : 0;
-    payers.forEach(p => due[p.id] = p.tot + extra);
+    const freeTot = diners.filter(d => d.honoree).reduce((a, d) => a + due[d.id], 0);
+    const payers = diners.filter(d => !d.honoree);
+    payers.forEach(p => due[p.id] += (payers.length ? freeTot / payers.length : 0));
+    diners.filter(d => d.honoree).forEach(h => due[h.id] = 0);
+  }
+
+  if (isGuest && activePerson) {
+    const myDue = due[activePerson.id] || 0;
+    document.getElementById('guest-due-badge').textContent = `$${myDue.toFixed(2)}`;
+    document.getElementById('guest-change-out').textContent = `Change: $${Math.max(0, (activePerson.cash || 0) - myDue).toFixed(2)}`;
   }
 
   const hp = document.getElementById('honoree-pills'); hp.innerHTML = "";
@@ -733,148 +494,55 @@ function render() {
   diners.forEach(d => { const act = vols.includes(d.id), b = document.createElement('button'); b.className = `pill ${act ? 'pill-dark' : ''}`; b.textContent = act ? `👑 ${d.name}` : d.name; b.onclick = () => toggleVol(d.id); cb.appendChild(b); });
 
   const st = document.getElementById('cover-status');
-  if (winnerId !== null) { st.classList.remove('hidden'); st.textContent = `👑 ${diners.find(d => d.id === winnerId).name} covers the whole bill! ${reasonTxt ? '(' + reasonTxt + ')' : ''}`; }
-  else if (splitVols) { st.classList.remove('hidden'); st.textContent = `🤝 Bill split evenly ${vols.length} ways!`; }
+  if (winnerId !== null) { st.classList.remove('hidden'); st.textContent = `👑 ${(diners.find(d => d.id === winnerId) || {}).name} covers the whole bill! ${reasonTxt ? '(' + reasonTxt + ')' : ''}`; }
+  else if (splitVols) { st.classList.remove('hidden'); st.textContent = `🤝 Split evenly ${vols.length} ways!`; }
   else st.classList.add('hidden');
 
-  const list = document.getElementById('diners-list'); list.innerHTML = "";
+  const dList = document.getElementById('diners-list'); dList.innerHTML = "";
   diners.forEach(d => {
-    const amt = due[d.id], card = document.createElement('div'); card.className = "card";
-    const tag = (d.honoree && occasion !== "None" && !winnerId && !splitVols) ? `<span style="font-size:10px; background:#fef3c7; color:#92400e; padding:2px 6px; border-radius:99px; margin-left:6px;">${occasion}</span>` : "";
-    const cash = (d.pay === "Cash" && amt > 0) ? `<div class="cash-bar"><span>💵 Handing $${d.cash.toFixed(2)} cash</span><span>Change: $${Math.max(0, d.cash - amt).toFixed(2)}</span></div>` : "";
-    const itemsDesc = d.items.length ? d.items.map(i => `${i.n} ($${i.p.toFixed(2)})`).join(", ") : "No items assigned";
-    card.innerHTML = `
-      <div class="diner-row">
-        <div style="flex:1; padding-right:8px;">
-          <div style="display:flex; align-items:center; gap:4px;">
-            <input type="text" value="${d.name}" onchange="renameDiner(${d.id}, this.value)"
-              style="font-weight:800; font-size:14px; border:1px dashed #cbd5e1; border-radius:6px; padding:2px 6px; width:125px; color:#0f172a;" />
-            ${tag}
-            <button onclick="removeDiner(${d.id})" title="Remove person" style="border:none; background:none; color:#94a3b8; font-size:12px; cursor:pointer; padding:2px 4px;">✕</button>
-          </div>
-          <div class="diner-items">${itemsDesc}</div>
-        </div>
-        <div>
-          <div class="diner-price">$${amt.toFixed(2)}</div>
-          <button class="pay-tag" onclick="cyclePay(${d.id})">Pay: ${d.pay} ↻</button>
-        </div>
-      </div>${cash}`;
-    list.appendChild(card);
+    const amt = due[d.id] || 0;
+    const nameHtml = isGuest ? `<span style="font-weight:800; font-size:14px;">${d.name}</span>` : `<input type="text" value="${d.name}" onchange="renameDiner(${d.id},this.value)" style="font-weight:800; font-size:13px; border:1px dashed #cbd5e1; border-radius:6px; padding:2px 6px; width:125px;" />`;
+    dList.innerHTML += `<div class="card" style="padding:10px 12px;"><div style="display:flex; justify-content:space-between; align-items:center;"><div>${nameHtml}<div style="font-size:11px; color:#64748b; margin-top:2px;">Method: ${d.pay}</div></div><div style="font-weight:800; font-size:15px;">$${amt.toFixed(2)}</div></div></div>`;
   });
 }
 
+async function openQRShare() {
+  document.getElementById('qr-modal').classList.remove('hidden');
+  const payload = { merchantName, taxRate, tipRate, diners, tableItems, occasion, vols, winnerId, splitVols, reasonTxt };
+  let url = "";
+  try {
+    const res = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const { id } = await res.json(); currentSessionId = id;
+    url = `${window.location.origin}/?s=${id}&g=1`;
+  } catch (e) { url = `${window.location.origin}/?g=1#data=${btoa(encodeURIComponent(JSON.stringify(payload)))}`; }
+  document.getElementById('qr-share-url').value = url;
+  document.getElementById('qrcode-box').innerHTML = `<img src="/api/qr?url=${encodeURIComponent(url)}" style="width:185px; height:185px;" />`;
+}
+
+async function syncToServerIfLive() {
+  if (!currentSessionId) return;
+  const payload = { merchantName, taxRate, tipRate, diners, tableItems, occasion, vols, winnerId, splitVols, reasonTxt };
+  try { await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: currentSessionId, ...payload }) }); } catch (e) {}
+}
+
+function copyShareLink() { const i = document.getElementById('qr-share-url'); i.select(); navigator.clipboard?.writeText(i.value); alert("Guest link copied!"); }
+
 function saveToWallet() {
-  const grand = diners.reduce((a, d) => a + d.items.reduce((s, i) => s + i.p, 0) * (1 + taxRate + tipRate), 0);
-  const noteTxt = winnerId ? `Covered by ${diners.find(d => d.id === winnerId).name}` : (splitVols ? `Split ${vols.length} ways` : "Table Split");
-  wallet.unshift({
-    id: Date.now(),
-    place: merchantName,
-    date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-    total: grand,
-    note: noteTxt,
-    occasion,
-    taxRate,
-    tipRate,
-    diners: JSON.parse(JSON.stringify(diners)),
-    photo: lastReceiptPhoto
-  });
-  persistWallet();
-  switchTab('wallet');
+  const grand = tableItems.reduce((a, it) => a + it.p, 0) * (1 + taxRate + tipRate);
+  wallet.unshift({ id: Date.now(), place: merchantName, date: new Date().toLocaleDateString(), total: grand, photo: lastReceiptPhoto });
+  persistWallet(); switchTab('wallet');
 }
 
 function renderWallet() {
   document.getElementById('wallet-count').textContent = `${wallet.length} Saved`;
   const list = document.getElementById('wallet-list'); list.innerHTML = "";
   wallet.forEach(r => {
-    const el = document.createElement('div'); el.className = "card";
-    const imgHtml = r.photo ? `<img src="${r.photo}" alt="Receipt" style="width:100%; max-height:140px; object-fit:cover; border-radius:10px; margin-top:8px; border:1px solid #e2e8f0;" />` : "";
-    el.innerHTML = `
-      <div class="diner-row">
-        <div>
-          <div class="diner-name">${r.place}</div>
-          <div class="diner-items">${r.date} • ${r.note}</div>
-        </div>
-        <div class="diner-price">$${r.total.toFixed(2)}</div>
-      </div>
-      ${imgHtml}
-      <div style="display:flex; gap:8px; margin-top:10px;">
-        <button class="pill pill-dark" style="flex:1;" onclick="downloadReceiptPDF(${r.id})">📄 Download PDF</button>
-        <button class="pill" style="color:#e11d48; border-color:#fecdd3; background:#fff1f2;" onclick="delId=${r.id}; document.getElementById('del-modal').classList.remove('hidden');">🗑️ Delete</button>
-      </div>`;
-    list.appendChild(el);
+    list.innerHTML += `<div class="card"><div style="display:flex; justify-content:space-between; font-weight:800;"><span>${r.place}</span><span>$${r.total.toFixed(2)}</span></div><div style="font-size:11px; color:#64748b;">${r.date}</div>${r.photo ? `<img src="${r.photo}" style="width:100%; max-height:130px; object-fit:cover; border-radius:8px; margin-top:8px;" />` : ''}<button class="pill" style="margin-top:8px; color:#e11d48; background:#fff1f2; border-color:#fecdd3;" onclick="delId=${r.id}; document.getElementById('del-modal').classList.remove('hidden');">🗑️ Delete Receipt</button></div>`;
   });
 }
 
-function closeDel() { delId = null; document.getElementById('del-modal').classList.add('hidden'); }
-function confirmDel() {
-  wallet = wallet.filter(r => r.id !== delId);
-  persistWallet();
-  closeDel();
-  renderWallet();
-}
-function downloadReceiptPDF(id) {
-  const r = wallet.find(x => x.id === id);
-  if (!r) return;
-
-  const esc = s => String(s).replace(/[()\\]/g, "\\$&");
-  let lines = [
-    `BT /F1 18 Tf 50 750 Td (${esc(r.place)}) Tj ET`,
-    `BT /F1 11 Tf 50 730 Td (Date: ${esc(r.date)}  |  ${esc(r.note)}) Tj ET`,
-    `BT /F1 12 Tf 50 705 Td (Total Amount: $${r.total.toFixed(2)}) Tj ET`
-  ];
-
-  let y = 675;
-  (r.diners || []).forEach(d => {
-    const itemsStr = (d.items || []).map(i => `${i.n} ($${i.p.toFixed(2)})`).join(", ") || "No items";
-    lines.push(`BT /F1 10 Tf 50 ${y} Td (${esc(d.name)} [${esc(d.pay)}]: ${esc(itemsStr.slice(0, 75))}) Tj ET`);
-    y -= 18;
-  });
-
-  if (r.photo) {
-    lines.push(`BT /F1 10 Tf 50 ${Math.max(60, y - 15)} Td ([Original Receipt Photo Attached in QuickTreat Wallet]) Tj ET`);
-  }
-
-  const stream = lines.join("\n");
-  const objs = [
-    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
-    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
-    `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream endobj`,
-    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj"
-  ];
-
-  let pdf = "%PDF-1.4\n", offsets =[0];
-  objs.forEach(o => { offsets.push(pdf.length); pdf += o + "\n"; });
-  const xrefPos = pdf.length;
-  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-  offsets.slice(1).forEach(off => { pdf += String(off).padStart(10, "0") + " 00000 n \n"; });
-  pdf += `trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
-
-  const blob = new Blob([pdf], { type: "application/pdf" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `QuickTreat_${r.place.replace(/[^a-zA-Z0-9]/g, "_")}_${r.id}.pdf`;
-  link.click();
-}
-
-let deferredInstallPrompt = null;
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredInstallPrompt = e;
-});
-
-function installQuickTreat() {
-  if (deferredInstallPrompt) {
-    deferredInstallPrompt.prompt();
-    deferredInstallPrompt = null;
-  } else {
-    alert("To install QuickTreat on your phone:\n\n• iPhone (Safari): Tap the Share icon (□↑) at the bottom, then tap 'Add to Home Screen'.\n• Android (Chrome): Tap the menu (⋮) and tap 'Install App'.");
-  }
-}
-
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
-}
+function confirmDel() { wallet = wallet.filter(r => r.id !== delId); persistWallet(); document.getElementById('del-modal').classList.add('hidden'); renderWallet(); }
+function installQuickTreat() { alert("To install QuickTreat:\n• iPhone: Tap Share (□↑) -> Add to Home Screen\n• Android: Tap Menu (⋮) -> Install App"); }
 
 async function boot() {
   applyRoleUI();
