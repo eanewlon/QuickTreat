@@ -28,6 +28,31 @@ async def generate_qr(url: str):
     img.save(buf, format="PNG")
     return Response(content=buf.getvalue(), media_type="image/png")
 
+@app.get("/manifest.json")
+async def pwa_manifest():
+    return JSONResponse({
+        "name": "QuickTreat — Bill Split & Wallet",
+        "short_name": "QuickTreat",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#0f172a",
+        "theme_color": "#0f172a",
+        "icons": [{"src": "/api/qr?url=QuickTreat", "sizes": "192x192", "type": "image/png"}]
+    })
+
+@app.get("/sw.js")
+async def service_worker():
+    sw_code = """
+    const CACHE = 'quicktreat-v2';
+    self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.json']))); self.skipWaiting(); });
+    self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()); });
+    self.addEventListener('fetch', e => {
+      if (e.request.method !== 'GET') return;
+      e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request).then(r => r || caches.match('/'))));
+    });
+    """
+    return Response(content=sw_code, media_type="application/javascript")
+
 HTML_UI = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -37,65 +62,109 @@ HTML_UI = r"""<!DOCTYPE html>
 <link rel="manifest" href="/manifest.json" />
 <meta name="theme-color" content="#0f172a" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #e5e7eb; color: #0f172a; }
-  .app { max-width: 420px; margin: 0 auto; min-height: 100vh; background: #f8fafc; box-shadow: 0 12px 35px rgba(0,0,0,0.12); display: flex; flex-direction: column; }
-  .topbar { background: #0f172a; color: #fff; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
-  .brand { font-size: 18px; font-weight: 800; letter-spacing: -0.3px; }
-  .badge-live { font-size: 10px; background: #065f46; color: #6ee7b7; padding: 2px 8px; border-radius: 99px; margin-left: 6px; text-transform: uppercase; font-weight: 700; }
+  .app { max-width: 430px; margin: 0 auto; min-height: 100vh; background: #f8fafc; box-shadow: 0 12px 35px rgba(0,0,0,0.12); display: flex; flex-direction: column; }
+  .topbar { background: #0f172a; color: #fff; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
+  .brand { font-size: 18px; font-weight: 800; }
+  .badge-live { font-size: 10px; background: #065f46; color: #6ee7b7; padding: 2px 8px; border-radius: 99px; margin-left: 6px; font-weight: 700; }
   .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
   .nav-btns button { border: none; padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; margin-left: 3px; }
   .nav-active { background: #fff; color: #0f172a; }
   .nav-idle { background: #1e293b; color: #cbd5e1; }
-  .scan-btn { background: #10b981 !important; color: #fff !important; }
-  .content { padding: 16px; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .content { padding: 14px; display: flex; flex-direction: column; gap: 12px; flex: 1; }
   .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.03); }
   .card-amber { background: #fffbeb; border-color: #fde68a; }
-  .card-title { font-size: 13px; font-weight: 800; margin-bottom: 4px; display: flex; justify-content: space-between; }
-  .card-desc { font-size: 12px; color: #64748b; margin-bottom: 10px; }
+  .card-indigo { background: #eef2ff; border-color: #c7d2fe; }
+  .card-title { font-size: 13px; font-weight: 800; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+  .card-desc { font-size: 12px; color: #64748b; margin-bottom: 8px; }
   .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
   .pill { border: 1px solid #cbd5e1; background: #fff; color: #334155; padding: 6px 11px; border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
   .pill-dark { background: #0f172a; color: #fff; border-color: #0f172a; }
+  .pill-green { background: #10b981; color: #fff; border-color: #10b981; }
   .pill-amber { background: #d97706; color: #fff; border-color: #d97706; }
-  .status-box { margin-top: 10px; padding: 10px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; font-weight: 700; }
-  .diner-row { display: flex; justify-content: space-between; align-items: flex-start; }
-  .diner-name { font-weight: 800; font-size: 14px; }
-  .diner-items { font-size: 12px; color: #64748b; margin-top: 3px; }
-  .diner-price { font-size: 16px; font-weight: 800; text-align: right; }
-  .pay-tag { margin-top: 4px; font-size: 11px; font-weight: 700; background: #f1f5f9; border: none; padding: 4px 8px; border-radius: 6px; cursor: pointer; color: #334155; }
-  .cash-bar { margin-top: 8px; background: #ecfdf5; color: #065f46; font-size: 11px; padding: 7px 10px; border-radius: 8px; display: flex; justify-content: space-between; font-weight: 700; }
   .btn-primary { width: 100%; background: #0f172a; color: #fff; border: none; padding: 13px; border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer; }
-  .viral-box { background: linear-gradient(135deg, #4f46e5, #2563eb); color: #fff; border-radius: 16px; padding: 14px; display: flex; justify-content: space-between; align-items: center; }
-  .viral-btn { background: #fff; color: #3730a3; border: none; padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 800; cursor: pointer; }
+  .input-sm { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; }
+  .item-chip { display: flex; justify-content: space-between; align-items: center; padding: 9px 11px; border: 1.5px solid #e2e8f0; border-radius: 12px; margin-top: 6px; cursor: pointer; background: #fff; }
+  .item-claimed { border-color: #10b981; background: #ecfdf5; }
   .hidden { display: none !important; }
   .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.65); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
   .modal { background: #fff; width: 100%; max-width: 390px; border-radius: 20px; padding: 18px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); }
-  .claim-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px; margin-top: 8px; }
-  .reason-btn { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 600; cursor: pointer; margin: 3px 3px 0 0; }
-  .modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
-  .input-sm { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; }
-  .scan-item { display: flex; justify-content: space-between; align-items: center; padding: 8px; border: 1px solid #e2e8f0; border-radius: 10px; margin-top: 6px; font-size: 12px; }
+  .modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 </style>
 </head>
 <body>
 <div class="app">
   <div class="topbar">
     <div>
-      <div><span class="brand">QuickTreat</span><span class="badge-live">Offline Ready</span></div>
-      <div class="sub" id="merchant-sub">Ozark Steakhouse • Table 14</div>
+      <div><span class="brand">QuickTreat</span><span id="role-badge" class="badge-live">Host Mode</span></div>
+      <div class="sub" id="merchant-sub">Ready to Scan Receipt</div>
     </div>
-    <div class="nav-btns">
-      <button class="scan-btn" onclick="openScanner()">📸 Scan</button>
-      <button class="pill pill-dark" style="background:#4f46e5; color:#fff;" onclick="openQRShare()">📲 QR</button>
+    <div class="nav-btns" id="host-nav">
+      <button class="pill-green" onclick="openScanner()">📸 Scan</button>
+      <button style="background:#4f46e5; color:#fff;" onclick="openQRShare()">📲 QR</button>
       <button id="tab-split" class="nav-active" onclick="switchTab('split')">Split</button>
       <button id="tab-wallet" class="nav-idle" onclick="switchTab('wallet')">Wallet</button>
     </div>
   </div>
+
+  <!-- MAIN SPLIT VIEW (Adapts automatically for Host vs. Guest) -->
   <div id="view-split" class="content">
-    <div class="card card-amber">
+
+    <!-- GUEST-ONLY IDENTITY & WALLET DETECTOR BAR -->
+    <div id="guest-panel" class="card card-indigo hidden">
+      <div class="card-title" style="color:#3730a3;"><span>👋 Welcome to the Table!</span><span id="guest-due-badge" style="font-size:15px;">$0.00</span></div>
+      <div class="card-desc" style="color:#4338ca;">Select your name (or add yourself) and tap the items you ordered below:</div>
+      <div style="display:flex; gap:6px; margin-bottom:8px;">
+        <select id="guest-name" class="input-sm">
+          <option value="">Select your name...</option>
+        </select>
+        <input type="text" id="guest-new-name" placeholder="Or type your name..." class="input-sm" />
+        <button class="pill pill-dark" onclick="joinAsNewGuest()">Join</button>
+      </div>
+      <div style="border-top:1px solid #c7d2fe; padding-top:8px; margin-top:4px;">
+        <div style="font-size:11px; font-weight:800; color:#3730a3; margin-bottom:6px;">💳 PAY HOST / DETECT PHONE WALLETS:</div>
+        <div class="btn-row">
+          <button class="pill pill-dark" onclick="scanPhoneWallets()">🔍 Scan Phone Wallets</button>
+          <button class="pill" onclick="setGuestPay('Cash')">💵 Cash</button>
+          <button class="pill" onclick="setGuestPay('IOU')">🤝 IOU</button>
+        </div>
+        <div id="detected-wallets" class="btn-row hidden" style="margin-top:8px;"></div>
+        <div id="guest-cash-box" class="hidden" style="margin-top:8px; background:#ecfdf5; padding:8px; border-radius:8px; font-size:12px; color:#065f46; font-weight:700;">
+          Handing Host ($): <input type="number" id="guest-cash-in" value="20" oninput="updateGuestCash(this.value)" style="width:65px; padding:3px 6px; border-radius:6px; border:1px solid #a7f3d0;" />
+          <span id="guest-change-out" style="margin-left:8px;">Change: $0.00</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- HOST-ONLY QUICK START / SCAN PROMPT -->
+    <div id="host-empty-card" class="card" style="text-align:center; padding:22px 14px;">
+      <div style="font-size:28px; margin-bottom:6px;">🧾</div>
+      <div style="font-size:15px; font-weight:800;">Start a New Bill Split</div>
+      <p style="font-size:12px; color:#64748b; margin:4px 0 12px;">Snap any restaurant or store receipt, or add items manually below.</p>
+      <button class="btn-primary" style="background:#10b981;" onclick="openScanner()">📸 Scan Receipt Camera</button>
+    </div>
+
+    <!-- MASTER ITEM CHECKLIST (Visible to BOTH Host & Guests!) -->
+    <div id="items-card" class="card hidden">
+      <div class="card-title">
+        <span>📋 Receipt Items (Tap to Claim)</span>
+        <span id="active-claimer-label" style="font-size:11px; color:#10b981;">Claiming as: You (Host)</span>
+      </div>
+      <div class="card-desc">Tap an item to assign it to the active person (tap again to share or unclaim):</div>
+      <div id="active-person-pills" class="btn-row" style="margin-bottom:8px;"></div>
+      <div id="master-items-list"></div>
+      <div id="host-add-item-row" style="display:flex; gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid #f1f5f9;">
+        <input type="text" id="quick-item-name" class="input-sm" placeholder="Add item..." style="flex:2;" />
+        <input type="number" id="quick-item-price" class="input-sm" placeholder="$0.00" step="0.01" style="flex:1;" />
+        <button class="pill pill-dark" onclick="quickAddItem()">+ Add</button>
+      </div>
+    </div>
+
+    <!-- CELEBRATION / TREAT BANNER -->
+    <div id="celebration-card" class="card card-amber hidden">
       <div class="card-title" style="color:#92400e;"><span>🎉 Celebrating Someone? (Free)</span><span id="occ-label">None</span></div>
       <div class="btn-row">
         <button class="pill" onclick="setOccasion('None')">None</button>
@@ -103,31 +172,24 @@ HTML_UI = r"""<!DOCTYPE html>
         <button class="pill" onclick="setOccasion('🥂 Anniversary')">🥂 Anniv.</button>
         <button class="pill" onclick="setOccasion('🏡 Welcome Home')">🏡 Welcome</button>
       </div>
-      <div id="honoree-box" class="hidden" style="margin-top:10px; padding-top:10px; border-top:1px solid #fde68a;">
-        <div class="card-desc" style="color:#92400e; margin-bottom:6px;">Select individual or couple eating free:</div>
+      <div id="honoree-box" class="hidden" style="margin-top:8px; padding-top:8px; border-top:1px solid #fde68a;">
         <div id="honoree-pills" class="btn-row"></div>
       </div>
     </div>
 
-    <div class="card">
+    <!-- COVER WHOLE BILL / CHECK-FIGHT -->
+    <div id="cover-card" class="card hidden">
       <div class="card-title"><span>👑 Cover the Whole Bill</span></div>
-      <div class="card-desc">Tap anyone volunteering to pick up the entire check</div>
+      <div class="card-desc">Tap anyone volunteering to pick up the entire check:</div>
       <div id="cover-buttons" class="btn-row"></div>
-      <div id="cover-status" class="status-box hidden"></div>
+      <div id="cover-status" class="hidden" style="margin-top:8px; padding:8px; border-radius:8px; background:#ecfdf5; color:#065f46; font-size:12px; font-weight:700;"></div>
     </div>
-
-    <!-- Tax & Tip Controls Card -->
-    <div class="card">
+<!-- TAX & TIP SETTINGS (Host Only) -->
+    <div id="tax-card" class="card hidden">
       <div class="card-title"><span>🧮 Tax & Tip Settings</span><span id="tax-tip-summary" style="color:#4f46e5;">8.73% Tax • 20% Tip</span></div>
-      <div style="display:flex; gap:8px; align-items:center; margin-top:6px;">
-        <div style="flex:1;">
-          <label style="font-size:10px; font-weight:800; color:#64748b; display:block;">TAX %</label>
-          <input type="number" id="tax-input" value="8.725" step="0.1" oninput="updateRates()" class="input-sm" style="font-weight:700;" />
-        </div>
-        <div style="flex:1;">
-          <label style="font-size:10px; font-weight:800; color:#64748b; display:block;">TIP %</label>
-          <input type="number" id="tip-input" value="20" step="1" oninput="updateRates()" class="input-sm" style="font-weight:700;" />
-        </div>
+      <div style="display:flex; gap:8px; margin-top:6px;">
+        <div style="flex:1;"><label style="font-size:10px; font-weight:800; color:#64748b;">TAX %</label><input type="number" id="tax-input" value="8.725" step="0.1" oninput="updateRates()" class="input-sm" /></div>
+        <div style="flex:1;"><label style="font-size:10px; font-weight:800; color:#64748b;">TIP %</label><input type="number" id="tip-input" value="20" step="1" oninput="updateRates()" class="input-sm" /></div>
       </div>
       <div class="btn-row" style="margin-top:8px;">
         <button class="pill" onclick="setTipPreset(0)">🛒 Retail (0% Tip)</button>
@@ -138,148 +200,198 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:800; color:#475569; padding:0 2px;">
-      <span>TABLE BREAKDOWN</span>
-      <div style="display:flex; align-items:center; gap:8px;">
-        <button class="pill pill-dark" style="padding:4px 9px; font-size:11px;" onclick="addDiner()">+ Add Person</button>
-        <span id="grand-total" style="color:#0f172a;">Total: $0.00</span>
+    <!-- TABLE SUMMARY & PEOPLE -->
+    <div id="summary-section" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:800; color:#475569;">
+        <span>WHO OWES WHAT</span>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button id="add-person-btn" class="pill pill-dark" style="padding:4px 9px; font-size:11px;" onclick="addDiner()">+ Add Person</button>
+          <span id="grand-total" style="color:#0f172a;">Total: $0.00</span>
+        </div>
       </div>
+      <div id="diners-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+      <button id="save-wallet-btn" class="btn-primary" onclick="saveToWallet()">💾 Save Receipt to Phone Wallet</button>
     </div>
-    <div id="diners-list" style="display:flex; flex-direction:column; gap:10px;"></div>
 
-    <button class="btn-primary" onclick="saveToWallet()">💾 Save Receipt to Phone Wallet</button>
-
-    <div class="viral-box">
+    <!-- GUEST VIRAL DOWNLOAD FOOTER -->
+    <div id="viral-footer" style="background:linear-gradient(135deg,#4f46e5,#2563eb); color:#fff; border-radius:16px; padding:14px; display:flex; justify-content:space-between; align-items:center;">
       <div>
-        <div style="font-size:10px; font-weight:800; opacity:0.8; text-transform:uppercase;">Guest View Preview</div>
-        <div style="font-size:14px; font-weight:800;">Splitting a check later?</div>
-        <div style="font-size:11px; opacity:0.9;">Zero signup. Works without cell signal.</div>
+        <div style="font-size:13px; font-weight:800;">Splitting a check later?</div>
+        <div style="font-size:11px; opacity:0.9;">Get QuickTreat — free, works offline.</div>
       </div>
-      <button class="viral-btn" onclick="installQuickTreat()">Get App</button>
+      <button style="background:#fff; color:#3730a3; border:none; padding:8px 14px; border-radius:10px; font-size:12px; font-weight:800; cursor:pointer;" onclick="installQuickTreat()">Get App</button>
     </div>
   </div>
 
+  <!-- TAB 2: RECEIPT WALLET (Host Only) -->
   <div id="view-wallet" class="content hidden">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <div>
-        <div style="font-size:16px; font-weight:800;">Local Receipt Wallet</div>
-        <div style="font-size:12px; color:#64748b;">Stored privately on your device</div>
-      </div>
-      <span id="wallet-count" class="pill" style="background:#f1f5f9;">1 Saved</span>
+      <div><div style="font-size:16px; font-weight:800;">Local Receipt Wallet</div><div style="font-size:12px; color:#64748b;">Stored privately on your phone</div></div>
+      <span id="wallet-count" class="pill" style="background:#f1f5f9;">0 Saved</span>
     </div>
     <div id="wallet-list" style="display:flex; flex-direction:column; gap:10px;"></div>
   </div>
 </div>
 
-<!-- CAMERA RECEIPT OCR SCANNER MODAL -->
-<div id="scan-modal" class="modal-bg hidden">
-  <div class="modal">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
-      <span style="font-size:11px; font-weight:800; color:#065f46; background:#d1fae5; padding:3px 9px; border-radius:99px;">📸 OFFLINE RECEIPT OCR</span>
-      <button onclick="closeScanner()" style="border:none; background:none; font-size:18px; cursor:pointer; color:#64748b;">✕</button>
-    </div>
-    <div style="font-size:16px; font-weight:800; margin-top:8px;">Scan or Upload Receipt</div>
-    <p style="font-size:12px; color:#64748b; margin-top:2px;">Reads items & prices directly on your phone.</p>
-
-    <input type="file" id="receipt-file" accept="image/*" capture="environment" class="hidden" onchange="processReceiptImage(event)" />
-    <button class="btn-primary" style="margin-top:10px; background:#10b981;" onclick="document.getElementById('receipt-file').click()">📷 Take Photo / Choose Image</button>
-
-    <div id="ocr-progress" class="hidden" style="margin-top:10px; padding:10px; background:#f1f5f9; border-radius:10px; font-size:12px; font-weight:700; text-align:center;">
-      ⏳ Reading receipt text on device...
-    </div>
-
-    <div id="scanned-editor" class="hidden" style="margin-top:12px;">
-      <input type="text" id="scan-merchant" class="input-sm" placeholder="Restaurant / Store Name" style="margin-bottom:8px; font-weight:700;" />
-      <div style="font-size:11px; font-weight:800; color:#475569; margin-bottom:4px;">TAP AN ITEM TO ASSIGN WHO ORDERED IT:</div>
-      <div id="scanned-items-box" style="max-height:170px; overflow-y:auto;"></div>
-      <div style="display:flex; gap:6px; margin-top:8px;">
-        <input type="text" id="add-item-name" class="input-sm" placeholder="Add missing item..." style="flex:2;" />
-        <input type="number" id="add-item-price" class="input-sm" placeholder="$0.00" step="0.01" style="flex:1;" />
-        <button class="pill pill-dark" onclick="addManualScanItem()">+</button>
-      </div>
-      <button class="btn-primary" style="margin-top:12px;" onclick="applyScannedReceipt()">✓ Apply to Table Split</button>
-    </div>
-  </div>
-</div>
-
-<!-- CHECK-FIGHT & DELETE MODALS -->
-<div id="cf-modal" class="modal-bg hidden"><div class="modal"><div style="display:flex; justify-content:space-between; align-items:center;"><span style="font-size:11px; font-weight:800; color:#e11d48; background:#ffe4e6; padding:3px 9px; border-radius:99px;">⚔️ FRIENDLY CHECK-FIGHT!</span><button onclick="closeCF()" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><div id="cf-title" style="font-size:16px; font-weight:800; margin-top:8px;"></div><div id="cf-reasons" style="max-height:220px; overflow-y:auto; margin-top:6px;"></div><div class="modal-actions"><button id="cf-split-btn" class="pill" style="padding:10px; font-weight:800;" onclick="resolveSplit()">🤝 Split</button><button id="cf-rand-btn" class="pill pill-dark" style="padding:10px; font-weight:800; background:#4f46e5;" onclick="resolveRandom()">🎲 Coin Flip</button></div><div id="cf-anim" class="hidden" style="margin-top:10px; text-align:center; padding:10px; background:#eef2ff; color:#3730a3; border-radius:10px; font-weight:800;"></div></div></div>
-<div id="del-modal" class="modal-bg hidden"><div class="modal"><div style="font-size:16px; font-weight:800; color:#b45309;">⚠️ Delete Receipt Permanently?</div><p style="font-size:12px; color:#475569; margin-top:6px;">Keep it if you need protection against double charges, tax/expense proof, or pending IOUs.</p><div class="modal-actions"><button class="pill pill-dark" style="padding:10px;" onclick="closeDel()">Keep Receipt</button><button class="pill" style="padding:10px; background:#e11d48; color:#fff; border-color:#e11d48;" onclick="confirmDel()">Yes, Delete</button></div></div></div>
-<div id="qr-modal" class="modal-bg hidden">
-  <div class="modal" style="text-align:center;">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
-      <span id="qr-mode-badge" style="font-size:11px; font-weight:800; color:#3730a3; background:#eef2ff; padding:3px 9px; border-radius:99px;">📲 SCAN TO JOIN TABLE</span>
-      <button onclick="document.getElementById('qr-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button>
-    </div>
-    <div style="font-size:16px; font-weight:800; margin-top:8px;">Point Camera to Join Split</div>
-    <p style="font-size:12px; color:#64748b; margin-top:2px;">No app download or signup required.</p>
-    <div id="qrcode-box" style="display:flex; justify-content:center; margin:16px auto; padding:12px; background:#fff; border:1px solid #e2e8f0; border-radius:14px; width:fit-content;"></div>
-    <input type="text" id="qr-share-url" readonly class="input-sm" style="text-align:center; font-size:11px; color:#475569; margin-bottom:10px;" />
-    <button class="btn-primary" onclick="copyShareLink()">📋 Copy Table Link</button>
-  </div>
-</div>
-
+<!-- MODALS: SCANNER, QR SHARE, CHECK-FIGHT, DELETE WARNING -->
+<div id="scan-modal" class="modal-bg hidden"><div class="modal"><div style="display:flex; justify-content:space-between;"><span style="font-size:11px; font-weight:800; color:#065f46; background:#d1fae5; padding:3px 9px; border-radius:99px;">📸 OFFLINE RECEIPT OCR</span><button onclick="document.getElementById('scan-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><input type="file" id="receipt-file" accept="image/*" capture="environment" class="hidden" onchange="processReceiptImage(event)" /><button class="btn-primary" style="margin-top:12px; background:#10b981;" onclick="document.getElementById('receipt-file').click()">📷 Snap Receipt Photo</button><div id="ocr-progress" class="hidden" style="margin-top:10px; padding:10px; background:#f1f5f9; border-radius:10px; font-size:12px; font-weight:700; text-align:center;"></div><div id="scanned-editor" class="hidden" style="margin-top:10px;"><input type="text" id="scan-merchant" class="input-sm" placeholder="Store / Restaurant Name" style="margin-bottom:8px; font-weight:700;" /><div id="scanned-items-box" style="max-height:170px; overflow-y:auto;"></div><div style="display:flex; gap:6px; margin-top:8px;"><input type="text" id="add-item-name" class="input-sm" placeholder="Item name (optional)" style="flex:2;" /><input type="number" id="add-item-price" class="input-sm" placeholder="$0.00" step="0.01" style="flex:1;" /><button class="pill pill-dark" onclick="addManualScanItem()">+</button></div><details style="margin-top:8px; font-size:11px;"><summary style="cursor:pointer; font-weight:700;">🔍 Raw Scanned Text</summary><pre id="raw-ocr-debug" style="white-space:pre-wrap; background:#f1f5f9; padding:6px; border-radius:6px; max-height:90px; overflow-y:auto;"></pre></details><button class="btn-primary" style="margin-top:10px;" onclick="applyScannedReceipt()">✓ Load Items to Table</button></div></div></div>
+<div id="qr-modal" class="modal-bg hidden"><div class="modal" style="text-align:center;"><div style="display:flex; justify-content:space-between;"><span id="qr-mode-badge" style="font-size:11px; font-weight:800; color:#3730a3; background:#eef2ff; padding:3px 9px; border-radius:99px;">📲 GUEST QR LINK</span><button onclick="document.getElementById('qr-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><div style="font-size:15px; font-weight:800; margin-top:8px;">Friends Scan to Claim Their Items</div><div id="qrcode-box" style="display:flex; justify-content:center; margin:14px auto; padding:10px; border:1px solid #e2e8f0; border-radius:14px; width:fit-content;"></div><input type="text" id="qr-share-url" readonly class="input-sm" style="text-align:center; font-size:11px; margin-bottom:8px;" /><button class="btn-primary" onclick="copyShareLink()">📋 Copy Guest Link</button></div></div>
+<div id="cf-modal" class="modal-bg hidden"><div class="modal"><div style="display:flex; justify-content:space-between;"><span style="font-size:11px; font-weight:800; color:#e11d48; background:#ffe4e6; padding:3px 9px; border-radius:99px;">⚔️ CHECK-FIGHT!</span><button onclick="document.getElementById('cf-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><div id="cf-title" style="font-size:15px; font-weight:800; margin-top:6px;"></div><div id="cf-reasons" style="max-height:210px; overflow-y:auto; margin-top:6px;"></div><div class="modal-actions"><button id="cf-split-btn" class="pill" style="padding:10px; font-weight:800;" onclick="resolveSplit()">🤝 Split</button><button id="cf-rand-btn" class="pill pill-dark" style="padding:10px; font-weight:800; background:#4f46e5;" onclick="resolveRandom()">🎲 Coin Flip</button></div><div id="cf-anim" class="hidden" style="margin-top:8px; text-align:center; padding:8px; background:#eef2ff; color:#3730a3; border-radius:8px; font-weight:800;"></div></div></div>
+<div id="del-modal" class="modal-bg hidden"><div class="modal"><div style="font-size:15px; font-weight:800; color:#b45309;">⚠️ Delete Receipt Permanently?</div><p style="font-size:12px; color:#475569; margin-top:6px;">Keep it if you need proof against double charges, tax write-offs, or pending IOUs.</p><div class="modal-actions"><button class="pill pill-dark" style="padding:10px;" onclick="document.getElementById('del-modal').classList.add('hidden')">Keep Receipt</button><button class="pill" style="padding:10px; background:#e11d48; color:#fff; border-color:#e11d48;" onclick="confirmDel()">Yes, Delete</button></div></div></div>
 
 <script>
-let taxRate = 0.08725, tipRate = 0.20;
-let merchantName = "Ozark Steakhouse • Table 14";
-let diners = [
-  { id: 1, name: "You (Host)", items: [{ n: "Ribeye Steak", p: 34 }], honoree: false, pay: "Card", cash: 0 },
-  { id: 2, name: "Sarah", items: [{ n: "Grilled Salmon", p: 26 }, { n: "Iced Tea", p: 3.5 }], honoree: false, pay: "Venmo", cash: 0 },
-  { id: 3, name: "Marcus", items: [{ n: "Bacon Burger", p: 18 }, { n: "Fries", p: 5 }], honoree: false, pay: "Cash", cash: 40 },
-  { id: 4, name: "Elena", items: [{ n: "Caesar Salad", p: 15 }], honoree: false, pay: "IOU", cash: 0 }
-];
+const isGuest = new URLSearchParams(window.location.search).get("g") === "1";
+let merchantName = "New Receipt", taxRate = 0.08725, tipRate = 0.20;
+let diners = [{ id: 1, name: "You (Host)", honoree: false, pay: "Card", cash: 0 }];
+let activeDinerId = 1;
+let tableItems = []; // Each item: { id, n, p, claimers: [dinerId, ...] }
 let occasion = "None", vols = [], winnerId = null, splitVols = false, reasonTxt = "", delId = null;
-let wallet = JSON.parse(localStorage.getItem('qt_wallet') || 'null') || [
-  { id: 101, place: "Ozark Steakhouse", date: "Dec 11, 2026", total: 130.08, note: "Sample receipt", taxRate: 0.08725, tipRate: 0.20, diners: [], photo: null }
-];
+let wallet = JSON.parse(localStorage.getItem('qt_wallet') || '[]');
 const reasons = ["💼 Company reimbursement", "🧾 Tax write-off", "💳 Credit card points", "🎂 My celebration treat", "🤝 You got it last time"];
-let scannedItems = [];
-let lastReceiptPhoto = null;
+let scannedItems = [], lastReceiptPhoto = null, currentSessionId = null;
 
-function persistWallet() {
-  try { localStorage.setItem('qt_wallet', JSON.stringify(wallet)); }
-  catch (e) { alert("Phone storage full — consider deleting old receipts."); }
+function persistWallet() { try { localStorage.setItem('qt_wallet', JSON.stringify(wallet)); } catch (e) {} }
+function openScanner() { document.getElementById('scan-modal').classList.remove('hidden'); }
+function switchTab(t) {
+  document.getElementById('view-split').classList.toggle('hidden', t !== 'split');
+  document.getElementById('view-wallet').classList.toggle('hidden', t !== 'wallet');
+  document.getElementById('tab-split').className = t === 'split' ? 'nav-active' : 'nav-idle';
+  document.getElementById('tab-wallet').className = t === 'wallet' ? 'nav-active' : 'nav-idle';
+  if (t === 'wallet') renderWallet();
 }
 
-function updateRates() {
-  const tVal = parseFloat(document.getElementById('tax-input').value);
-  const tipVal = parseFloat(document.getElementById('tip-input').value);
-  taxRate = isNaN(tVal) ? 0 : tVal / 100;
-  tipRate = isNaN(tipVal) ? 0 : tipVal / 100;
-  document.getElementById('tax-tip-summary').textContent = `${(taxRate * 100).toFixed(2).replace(/\.00$/, '')}% Tax • ${(tipRate * 100).toFixed(0)}% Tip`;
-  render();
-}
-
-function setTipPreset(pct) {
-  document.getElementById('tip-input').value = pct;
-  updateRates();
-}
-
-function addDiner() {
-  const nextNum = diners.length + 1;
-  diners.push({ id: Date.now(), name: `Friend ${nextNum}`, items: [], honoree: false, pay: "Venmo", cash: 0 });
-  render();
-}
-
-function renameDiner(id, newName) {
-  const d = diners.find(x => x.id === id);
-  if (d && newName.trim()) {
-    d.name = newName.trim();
-    render();
+function applyRoleUI() {
+  if (isGuest) {
+    document.getElementById('role-badge').textContent = "Guest View";
+    document.getElementById('host-nav').classList.add('hidden');
+    document.getElementById('host-empty-card').classList.add('hidden');
+    document.getElementById('host-add-item-row').classList.add('hidden');
+    document.getElementById('tax-card').classList.add('hidden');
+    document.getElementById('add-person-btn').classList.add('hidden');
+    document.getElementById('save-wallet-btn').classList.add('hidden');
+    document.getElementById('guest-panel').classList.remove('hidden');
   }
 }
 
-function removeDiner(id) {
-  if (diners.length <= 1) return alert("You need at least 1 person at the table!");
-  diners = diners.filter(d => d.id !== id);
-  vols = vols.filter(v => v !== id);
-  if (winnerId === id) winnerId = null;
+function joinAsNewGuest() {
+  const inp = document.getElementById('guest-new-name');
+  const name = inp.value.trim();
+  if (!name) return;
+  const newId = Date.now();
+  diners.push({ id: newId, name, honoree: false, pay: "Venmo", cash: 0 });
+  activeDinerId = newId;
+  inp.value = "";
+  syncToServerIfLive();
   render();
 }
 
-function openScanner() { document.getElementById('scan-modal').classList.remove('hidden'); }
-function closeScanner() { document.getElementById('scan-modal').classList.add('hidden'); }
+function selectGuestIdentity(id) {
+  activeDinerId = parseInt(id);
+  render();
+}
+
+function scanPhoneWallets() {
+  const box = document.getElementById('detected-wallets');
+  box.classList.remove('hidden');
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const due = document.getElementById('guest-due-badge').textContent.replace('$', '');
+  let btns = [];
+  if (isIOS) btns.push(`<a href="sms:&body=Sending%20$${due}%20for%20${encodeURIComponent(merchantName)}" class="pill pill-dark" style="text-decoration:none;">🍎 Apple Cash</a>`);
+  if (isAndroid) btns.push(`<a href="https://google.com" target="_blank" class="pill pill-dark" style="text-decoration:none;">🤖 Google Wallet</a>`);
+  btns.push(`<a href="venmo://paycharge?txn=pay&amount=${due}&note=${encodeURIComponent(merchantName)}" class="pill" style="text-decoration:none;">💙 Venmo</a>`);
+  btns.push(`<a href="https://cash.app" target="_blank" class="pill" style="text-decoration:none;">💚 Cash App</a>`);
+  btns.push(`<a href="https://paypal.com" target="_blank" class="pill" style="text-decoration:none;">🅿️ PayPal</a>`);
+  box.innerHTML = btns.join("");
+  setGuestPay("Digital Wallet");
+}
+
+function setGuestPay(method) {
+  const me = diners.find(d => d.id === activeDinerId);
+  if (me) me.pay = method;
+  document.getElementById('guest-cash-box').classList.toggle('hidden', method !== 'Cash');
+  syncToServerIfLive();
+  render();
+}
+
+function updateGuestCash(val) {
+  const me = diners.find(d => d.id === activeDinerId);
+  if (me) me.cash = parseFloat(val) || 0;
+  syncToServerIfLive();
+  render();
+}
+function toggleItemClaim(itemId) {
+  const item = tableItems.find(i => i.id === itemId);
+  if (!item) return;
+  if (item.claimers.includes(activeDinerId)) {
+    item.claimers = item.claimers.filter(id => id !== activeDinerId);
+  } else {
+    item.claimers.push(activeDinerId);
+  }
+  syncToServerIfLive();
+  render();
+}
+
+function quickAddItem() {
+  const n = document.getElementById('quick-item-name').value.trim();
+  const p = parseFloat(document.getElementById('quick-item-price').value);
+  if (!n || isNaN(p) || p <= 0) return;
+  tableItems.push({ id: Date.now() + Math.random(), n, p, claimers: [] });
+  document.getElementById('quick-item-name').value = "";
+  document.getElementById('quick-item-price').value = "";
+  render();
+}
+
+function addDiner() {
+  const newId = Date.now();
+  diners.push({ id: newId, name: `Person ${diners.length + 1}`, honoree: false, pay: "Venmo", cash: 0 });
+  activeDinerId = newId;
+  render();
+}
+
+function renameDiner(id, val) {
+  const d = diners.find(x => x.id === id);
+  if (d && val.trim()) { d.name = val.trim(); render(); }
+}
+
+function updateRates() {
+  taxRate = (parseFloat(document.getElementById('tax-input').value) || 0) / 100;
+  tipRate = (parseFloat(document.getElementById('tip-input').value) || 0) / 100;
+  document.getElementById('tax-tip-summary').textContent = `${(taxRate * 100).toFixed(2).replace(/\.00$/, '')}% Tax • ${(tipRate * 100).toFixed(0)}% Tip`;
+  render();
+}
+function setTipPreset(pct) { document.getElementById('tip-input').value = pct; updateRates(); }
+function setOccasion(o) { occasion = o; document.getElementById('occ-label').textContent = o; document.getElementById('honoree-box').classList.toggle('hidden', o === 'None'); if (o === 'None') diners.forEach(d => d.honoree = false); render(); }
+function toggleHonoree(id) { const d = diners.find(x => x.id === id); if (!d.honoree && diners.filter(x => x.honoree).length >= 2) return alert("Free Celebration Mode covers up to 2 people!"); d.honoree = !d.honoree; render(); }
+
+function toggleVol(id) {
+  splitVols = false; reasonTxt = "";
+  if (vols.includes(id)) { vols = vols.filter(v => v !== id); winnerId = vols.length === 1 ? vols[0] : null; }
+  else { vols.push(id); if (vols.length === 1) winnerId = id; else { winnerId = null; openCF(); } }
+  syncToServerIfLive(); render();
+}
+
+function openCF() {
+  const c = vols.length;
+  document.getElementById('cf-title').textContent = `${c}-Way Check-Fight!`;
+  document.getElementById('cf-anim').classList.add('hidden');
+  document.getElementById('cf-split-btn').textContent = c === 2 ? "🤝 Split 50/50" : `🤝 Split ${c} Ways`;
+  document.getElementById('cf-rand-btn').textContent = c === 2 ? "🎲 Coin Flip" : `🎡 Random Draw (${c})`;
+  const box = document.getElementById('cf-reasons'); box.innerHTML = "";
+  vols.forEach(vId => {
+    const p = diners.find(d => d.id === vId), div = document.createElement('div'); div.style = "background:#f8fafc; padding:8px; border-radius:10px; margin-top:6px;";
+    div.innerHTML = `<div style="font-size:12px; font-weight:800;">${p.name}:</div>`;
+    reasons.forEach(r => { const b = document.createElement('button'); b.className = "pill"; b.style = "font-size:11px; padding:4px 7px; margin:3px 3px 0 0;"; b.textContent = r; b.onclick = () => { winnerId = vId; splitVols = false; reasonTxt = r; document.getElementById('cf-modal').classList.add('hidden'); syncToServerIfLive(); render(); }; div.appendChild(b); });
+    box.appendChild(div);
+  });
+  document.getElementById('cf-modal').classList.remove('hidden');
+}
+function resolveSplit() { splitVols = true; winnerId = null; reasonTxt = `Split ${vols.length} ways`; document.getElementById('cf-modal').classList.add('hidden'); syncToServerIfLive(); render(); }
+function resolveRandom() {
+  const anim = document.getElementById('cf-anim'); anim.classList.remove('hidden'); let t = 0;
+  const iv = setInterval(() => { anim.textContent = `🎯 ${diners.find(d => d.id === vols[t % vols.length]).name}`; if (++t > 10) { clearInterval(iv); winnerId = vols[Math.floor(Math.random() * vols.length)]; splitVols = false; reasonTxt = "Won Tie-Breaker!"; document.getElementById('cf-modal').classList.add('hidden'); syncToServerIfLive(); render(); } }, 85);
+}
 
 async function processReceiptImage(e) {
   const file = e.target.files[0];
@@ -764,63 +876,31 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
-render();
+async function boot() {
+  applyRoleUI();
+  const params = new URLSearchParams(window.location.search);
+  const sid = params.get("s");
+  let loaded = null;
+  if (sid) { currentSessionId = sid; try { const r = await fetch(`/api/session/${sid}`); if (r.ok) loaded = await r.json(); } catch (e) {} }
+  else if (window.location.hash.startsWith("#data=")) { try { loaded = JSON.parse(decodeURIComponent(atob(window.location.hash.slice(6)))); } catch (e) {} }
+  if (loaded) {
+    merchantName = loaded.merchantName; taxRate = loaded.taxRate; tipRate = loaded.tipRate;
+    diners = loaded.diners; tableItems = loaded.tableItems || []; occasion = loaded.occasion || "None";
+    vols = loaded.vols || []; winnerId = loaded.winnerId ?? null; splitVols = loaded.splitVols || false; reasonTxt = loaded.reasonTxt || "";
+    document.getElementById('merchant-sub').textContent = merchantName;
+    if (isGuest && diners.length > 1) activeDinerId = diners[diners.length - 1].id;
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  render();
+}
+boot();
 </script>
 </body>
 </html>"""
-
-@app.get("/manifest.json")
-async def pwa_manifest():
-    return JSONResponse({
-        "name": "QuickTreat — Bill Split & Wallet",
-        "short_name": "QuickTreat",
-        "start_url": "/",
-        "display": "standalone",
-        "background_color": "#0f172a",
-        "theme_color": "#0f172a",
-        "icons": [
-            {
-                "src": "/api/qr?url=QuickTreat",
-                "sizes": "192x192",
-                "type": "image/png"
-            }
-        ]
-    })
-
-@app.get("/sw.js")
-async def service_worker():
-    sw_code = """
-    const CACHE = 'quicktreat-v1';
-    const ASSETS = ['/', '/manifest.json'];
-
-    self.addEventListener('install', e => {
-      e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
-      self.skipWaiting();
-    });
-
-    self.addEventListener('activate', e => {
-      e.waitUntil(self.clients.claim());
-    });
-
-    self.addEventListener('fetch', e => {
-      if (e.request.method !== 'GET') return;
-      e.respondWith(
-        fetch(e.request)
-          .then(res => {
-            const copy = res.clone();
-            caches.open(CACHE).then(c => c.put(e.request, copy));
-            return res;
-          })
-          .catch(() => caches.match(e.request).then(r => r || caches.match('/')))
-      );
-    });
-    """
-    return Response(content=sw_code, media_type="application/javascript")
 
 @app.get("/", response_class=HTMLResponse)
 async def home():
     return HTML_UI
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8000))
-    uvicorn.run("app:app", host="0.0.0.0", port=port)
+    uvicorn.run("app:app", host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
