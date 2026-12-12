@@ -91,7 +91,7 @@ HTML_UI = r"""<!DOCTYPE html>
 <title>QuickTreat</title>
 <link rel="manifest" href="/manifest.json" />
 <meta name="theme-color" content="#0f172a" />
-<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
