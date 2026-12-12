@@ -495,37 +495,66 @@ function prepareMobileReceipt(file) {
 }
 
 function parseReceiptText(raw) {
-  document.getElementById('raw-ocr-debug').textContent = raw;
+  const dbg = document.getElementById('raw-ocr-debug');
+  if (dbg) dbg.textContent = raw;
+  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
   const rawStore = lines.slice(0, 3).find(l => /[a-zA-Z]{3,}/.test(l)) || "Scanned Receipt";
   document.getElementById('scan-merchant').value = rawStore.replace(/[^\x20-\x7E]/g, '').trim() || "Scanned Receipt";
+
   scannedItems = [];
   const stop = /\b(subtotal|sub total|amount due|total due|grand total|total)\b/i;
   for (let i = 0; i < lines.length; i++) {
     if (stop.test(lines[i])) break;
-    const m = lines[i].replace(/(\d{1,4})[.,\s](\d{2})(?=\s*[a-zA-Z]{0,3}$)/g, '$1.$2').match(/^(.+?)\s+\$?(\d{1,4}\.\d{2})/);
-    if (m && /[a-zA-Z]{2,}/.test(m[1])) scannedItems.push({ n: m[1].replace(/^\d+\s+/, '').trim(), p: parseFloat(m[2]) });
+    const norm = lines[i].replace(/(\d{1,4})[.,\s](\d{2})(?=\s*[a-zA-Z]{0,3}$)/g, '$1.$2');
+    const m = norm.match(/^(.+?)\s+\$?(\d{1,4}\.\d{2})/);
+    if (m && /[a-zA-Z]{2,}/.test(m[1])) {
+      const cleanName = m[1].replace(/^\d+\s+/, '').replace(/[^\x20-\x7E]/g, '').trim();
+      scannedItems.push({ n: cleanName, p: parseFloat(m[2]) });
+    }
   }
   if (!scannedItems.length) scannedItems.push({ n: "Item 1", p: 0.00 });
   renderScannedEditor();
 }
 
 function renderScannedEditor() {
-  const b = document.getElementById('scanned-items-box'); b.innerHTML = "";
-  scannedItems.forEach((it, idx) => { b.innerHTML += `<div style="display:flex; gap:6px; margin-top:6px;"><input type="text" value="${it.n}" onchange="scannedItems[${idx}].n=this.value" class="input-sm" style="flex:2;" /><input type="number" step="0.01" value="${it.p.toFixed(2)}" onchange="scannedItems[${idx}].p=parseFloat(this.value)||0" class="input-sm" style="width:72px;" /><button onclick="scannedItems.splice(${idx},1);renderScannedEditor();" style="border:none;background:none;color:#e11d48;font-weight:800;">✕</button></div>`; });
+  const b = document.getElementById('scanned-items-box');
+  b.innerHTML = "";
+  scannedItems.forEach((it, idx) => {
+    const row = document.createElement('div');
+    row.style = "display:flex; gap:6px; margin-top:6px;";
+    row.innerHTML = `
+      <input type="text" value="${it.n}" onchange="scannedItems[${idx}].n=this.value" class="input-sm" style="flex:2;" />
+      <input type="number" step="0.01" value="${it.p.toFixed(2)}" onchange="scannedItems[${idx}].p=parseFloat(this.value)||0" class="input-sm" style="width:72px;" />
+      <button onclick="scannedItems.splice(${idx},1);renderScannedEditor();" style="border:none;background:none;color:#e11d48;font-weight:800;">✕</button>
+    `;
+    b.appendChild(row);
+  });
 }
 
 function addManualScanItem() {
   const n = document.getElementById('add-item-name').value.trim() || `Item #${scannedItems.length + 1}`;
-  const p = parseFloat(document.getElementById('add-item-price').value); if (isNaN(p) || p <= 0) return;
-  scannedItems.push({ n, p }); document.getElementById('add-item-name').value = ""; document.getElementById('add-item-price').value = ""; renderScannedEditor();
+  const p = parseFloat(document.getElementById('add-item-price').value);
+  if (isNaN(p) || p <= 0) return;
+  scannedItems.push({ n, p });
+  document.getElementById('add-item-name').value = "";
+  document.getElementById('add-item-price').value = "";
+  renderScannedEditor();
 }
 
 function applyScannedReceipt() {
-  merchantName = document.getElementById('scan-merchant').value.trim() || "Receipt";
+  merchantName = (document.getElementById('scan-merchant').value || "Receipt").replace(/[^\x20-\x7E]/g, '').trim();
   document.getElementById('merchant-sub').textContent = merchantName;
-  tableItems = scannedItems.map((it, idx) => ({ id: Date.now() + idx, n: it.n, p: it.p, claimers: [] }));
-  if (/(mcdonald|wendy|burger king|taco bell|bomgaars|walmart|target|lowes|home depot|grocery)/i.test(merchantName)) setTipPreset(0);
+  tableItems = scannedItems.map((it, idx) => ({
+    id: Date.now() + idx,
+    n: it.n,
+    p: Number(it.p) || 0,
+    claimers: []
+  }));
+  if (/(mcdonald|wendy|burger king|taco bell|bomgaars|walmart|target|lowes|home depot|grocery)/i.test(merchantName)) {
+    setTipPreset(0);
+  }
   document.getElementById('scan-modal').classList.add('hidden');
+  syncToServerIfLive();
   render();
 }
 
