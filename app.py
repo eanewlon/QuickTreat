@@ -272,6 +272,11 @@ function switchTab(t) {
 
 function applyRoleUI() {
   if (isGuest) {
+    activeDinerId = null;
+    // Hide the entire app shell so ONLY the Welcome Gate window is visible
+    document.getElementById('main-app-shell').classList.add('hidden');
+    document.getElementById('guest-gate-screen').classList.remove('hidden');
+
     document.getElementById('role-badge').textContent = "Guest View";
     document.getElementById('host-nav').classList.add('hidden');
     document.getElementById('host-empty-card').classList.add('hidden');
@@ -280,6 +285,25 @@ function applyRoleUI() {
     document.getElementById('add-person-btn').classList.add('hidden');
     document.getElementById('save-wallet-btn').classList.add('hidden');
     document.getElementById('guest-panel').classList.remove('hidden');
+
+    document.getElementById('gate-merchant-label').textContent = `Splitting ${merchantName} — enter your name to claim your items:`;
+    const otherDiners = diners.filter(d => d.id !== 1);
+    if (otherDiners.length > 0) {
+      document.getElementById('gate-existing-box').classList.remove('hidden');
+      const pills = document.getElementById('gate-existing-pills');
+      pills.innerHTML = "";
+      otherDiners.forEach(d => {
+        const b = document.createElement('button');
+        b.className = "pill";
+        b.textContent = d.name;
+        b.onclick = () => {
+          activeDinerId = d.id;
+          revealGuestApp();
+        };
+        pills.appendChild(b);
+      });
+    }
+    setTimeout(() => document.getElementById('gate-name-input').focus(), 100);
   }
 }
 
@@ -292,6 +316,29 @@ function joinAsNewGuest() {
   activeDinerId = newId;
   inp.value = "";
   syncToServerIfLive(); render();
+}
+function submitGuestGate() {
+  const inp = document.getElementById('gate-name-input');
+  const name = inp.value.trim();
+  if (!name) { inp.focus(); return; }
+
+  const existing = diners.find(d => d.name.toLowerCase() === name.toLowerCase() && d.id !== 1);
+  if (existing) {
+    activeDinerId = existing.id;
+  } else {
+    const newId = Date.now();
+    diners.push({ id: newId, name, honoree: false, pay: "Venmo", cash: 0 });
+    activeDinerId = newId;
+  }
+
+  syncToServerIfLive();
+  revealGuestApp();
+}
+
+function revealGuestApp() {
+  document.getElementById('guest-gate-screen').classList.add('hidden');
+  document.getElementById('main-app-shell').classList.remove('hidden');
+  render();
 }
 
 function selectGuestIdentity(id) { activeDinerId = parseInt(id); render(); }
