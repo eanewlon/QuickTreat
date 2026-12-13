@@ -665,12 +665,11 @@ function render() {
 
   const mList = document.getElementById('master-items-list'); mList.innerHTML = "";
   tableItems.forEach(it => {
-    const names = it.claimers.map(cid => {
-     const p = diners.find(d => d.id === cid);
-     return p ? (p.confirmed ? `✅ ${displayName(p)}` : displayName(p)) : "";
-    }).filter(Boolean);
     const mine = it.claimers.includes(activeDinerId);
-    const names = it.claimers.map(cid => displayName(diners.find(d => d.id === cid))).filter(Boolean);
+    const names = it.claimers.map(cid => {
+      const p = diners.find(d => d.id === cid);
+      return p ? (p.confirmed ? `✅ ${displayName(p)}` : displayName(p)) : "";
+    }).filter(Boolean);
     const div = document.createElement('div'); div.className = `item-chip ${mine ? 'item-claimed' : ''}`;
     div.onclick = () => toggleItemClaim(it.id);
     div.innerHTML = `<div><div style="font-size:13px; font-weight:700;">${mine ? '✅ ' : '⬜ '}${it.n}</div><div style="font-size:11px; color:#64748b;">${names.length ? 'Claimed by: ' + names.join(', ') : 'Unclaimed — tap to select'}</div></div><div style="font-weight:800; font-size:14px;">$${it.p.toFixed(2)}</div>`;
