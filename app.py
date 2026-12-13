@@ -694,8 +694,10 @@ function render() {
 
   if (isGuest && activePerson) {
     const cBtn = document.getElementById('guest-confirm-btn');
-    cBtn.textContent = activePerson.confirmed ? "✅ Confirmed! (Tap to Edit)" : "✅ Confirm My Items";
-    cBtn.style.background = activePerson.confirmed ? "#059669" : "#10b981";
+    if (cBtn) {
+      cBtn.textContent = activePerson.confirmed ? "✅ Confirmed! (Tap to Edit)" : "✅ Confirm My Items";
+      cBtn.style.background = activePerson.confirmed ? "#059669" : "#10b981";
+    }
     const myDue = due[activePerson.id] || 0;
     document.getElementById('guest-due-badge').textContent = `$${myDue.toFixed(2)}`;
     document.getElementById('guest-change-out').textContent = `Change: $${Math.max(0, (activePerson.cash || 0) - myDue).toFixed(2)}`;
