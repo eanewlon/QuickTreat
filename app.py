@@ -169,18 +169,29 @@ HTML_UI = r"""<!DOCTYPE html>
         <input type="text" id="guest-new-name" placeholder="Or type your name..." class="input-sm" />
         <button class="pill pill-dark" onclick="joinAsNewGuest()">Join</button>
       </div>
-      <div style="border-top:1px solid #c7d2fe; padding-top:8px;">
-        <div style="font-size:11px; font-weight:800; color:#3730a3; margin-bottom:6px;">💳 PAY HOST / DETECT PHONE WALLETS:</div>
+      <div style="border-top:1px solid #c7d2fe; padding-top:8px; margin-top:4px;">
+        <div style="font-size:11px; font-weight:800; color:#3730a3; margin-bottom:6px;">1️⃣ CONFIRM YOUR ITEMS:</div>
+        <button id="guest-confirm-btn" class="btn-primary" style="background:#10b981; padding:10px; margin-bottom:10px;" onclick="toggleGuestConfirmed()">
+          ✅ Confirm My Items
+        </button>
+
+        <div style="font-size:11px; font-weight:800; color:#3730a3; margin-bottom:6px;">2️⃣ SELECT & APPROVE PAYMENT METHOD:</div>
         <div class="btn-row">
-          <button class="pill pill-dark" onclick="scanPhoneWallets()">🔍 Scan Phone Wallets</button>
-          <button class="pill" onclick="setGuestPay('Cash')">💵 Cash</button>
-          <button class="pill" onclick="setGuestPay('IOU')">🤝 IOU</button>
+          <button id="gpay-wallet" class="pill" onclick="selectGuestPayChoice('Digital Wallet')">📱 Phone Wallet</button>
+          <button id="gpay-cash" class="pill" onclick="selectGuestPayChoice('Cash')">💵 Cash</button>
+          <button id="gpay-iou" class="pill" onclick="selectGuestPayChoice('IOU')">🤝 IOU</button>
         </div>
-        <div id="detected-wallets" class="btn-row hidden" style="margin-top:8px;"></div>
+
         <div id="guest-cash-box" class="hidden" style="margin-top:8px; background:#ecfdf5; padding:8px; border-radius:8px; font-size:12px; color:#065f46; font-weight:700;">
           Handing Host ($): <input type="number" id="guest-cash-in" value="20" oninput="updateGuestCash(this.value)" style="width:65px; padding:3px 6px; border-radius:6px; border:1px solid #a7f3d0;" />
           <span id="guest-change-out" style="margin-left:8px;">Change: $0.00</span>
         </div>
+
+        <button id="guest-pay-approve-btn" class="btn-primary" style="background:#4f46e5; margin-top:8px; padding:10px;" onclick="toggleGuestPayApproved()">
+          🔒 Approve Payment Method
+        </button>
+
+        <div id="detected-wallets" class="btn-row hidden" style="margin-top:10px;"></div>
       </div>
       <button id="guest-confirm-btn" class="btn-primary" style="background:#10b981; margin-top:10px; padding:11px;" onclick="toggleGuestConfirmed()">
         ✅ Confirm My Items
