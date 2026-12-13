@@ -280,6 +280,19 @@ HTML_UI = r"""<!DOCTYPE html>
 <div id="qr-modal" class="modal-bg hidden"><div class="modal" style="text-align:center;"><div style="display:flex; justify-content:space-between;"><span id="qr-mode-badge" style="font-size:11px; font-weight:800; color:#3730a3; background:#eef2ff; padding:3px 9px; border-radius:99px;">📲 GUEST QR LINK</span><button onclick="document.getElementById('qr-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><div style="font-size:15px; font-weight:800; margin-top:8px;">Friends Scan to Claim Their Items</div><div id="qrcode-box" style="display:flex; justify-content:center; margin:14px auto; padding:10px; border:1px solid #e2e8f0; border-radius:14px; width:fit-content;"></div><input type="text" id="qr-share-url" readonly class="input-sm" style="text-align:center; font-size:11px; margin-bottom:8px;" /><button class="btn-primary" onclick="copyShareLink()">📋 Copy Guest Link</button></div></div>
 <div id="cf-modal" class="modal-bg hidden"><div class="modal"><div style="display:flex; justify-content:space-between;"><span style="font-size:11px; font-weight:800; color:#e11d48; background:#ffe4e6; padding:3px 9px; border-radius:99px;">⚔️ CHECK-FIGHT!</span><button onclick="document.getElementById('cf-modal').classList.add('hidden')" style="border:none; background:none; font-size:18px; cursor:pointer;">✕</button></div><div id="cf-title" style="font-size:15px; font-weight:800; margin-top:6px;"></div><div id="cf-reasons" style="max-height:210px; overflow-y:auto; margin-top:6px;"></div><div class="modal-actions"><button id="cf-split-btn" class="pill" style="padding:10px; font-weight:800;" onclick="resolveSplit()">🤝 Split</button><button id="cf-rand-btn" class="pill pill-dark" style="padding:10px; font-weight:800; background:#4f46e5;" onclick="resolveRandom()">🎲 Coin Flip</button></div><div id="cf-anim" class="hidden" style="margin-top:8px; text-align:center; padding:8px; background:#eef2ff; color:#3730a3; border-radius:8px; font-weight:800;"></div></div></div>
 <div id="del-modal" class="modal-bg hidden"><div class="modal"><div style="font-size:15px; font-weight:800; color:#b45309;">⚠️ Delete Receipt Permanently?</div><p style="font-size:12px; color:#475569; margin-top:6px;">Keep it if you need proof against double charges, tax write-offs, or pending IOUs.</p><div class="modal-actions"><button class="pill pill-dark" style="padding:10px;" onclick="document.getElementById('del-modal').classList.add('hidden')">Keep Receipt</button><button class="pill" style="padding:10px; background:#e11d48; color:#fff; border-color:#e11d48;" onclick="confirmDel()">Yes, Delete</button></div></div></div>
+<!-- CELEBRATION SURPRISE POPUP (Triggers on Honoree's Phone!) -->
+<div id="treat-surprise-modal" class="modal-bg hidden" style="z-index:60;">
+  <div class="modal" style="text-align:center; background:linear-gradient(135deg,#fffbeb,#fef3c7); border:2px solid #f59e0b;">
+    <div id="treat-emoji" style="font-size:52px; margin-bottom:6px;">🎉</div>
+    <div id="treat-headline" style="font-size:20px; font-weight:900; color:#92400e;">Happy Celebration!</div>
+    <p id="treat-subtext" style="font-size:13px; color:#b45309; margin-top:4px;">The table is covering your meal tonight!</p>
+    <div style="margin:18px 0; padding:14px; background:#fff; border-radius:16px; border:1px solid #fde68a;">
+      <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase;">Your Total</div>
+      <div id="treat-countdown-num" style="font-size:36px; font-weight:900; color:#10b981; margin-top:2px;">$0.00</div>
+    </div>
+    <button class="btn-primary" style="background:#d97706;" onclick="document.getElementById('treat-surprise-modal').classList.add('hidden')">🙌 Awesome, Thank You!</button>
+  </div>
+</div>
 
 <script>
 const isGuest = new URLSearchParams(window.location.search).get("g") === "1";
@@ -291,6 +304,7 @@ let occasion = "None", vols = [], winnerId = null, splitVols = false, reasonTxt 
 let wallet = JSON.parse(localStorage.getItem('qt_wallet') || '[]');
 const reasons = ["💼 Company reimbursement", "🧾 Tax write-off", "💳 Credit card points", "🎂 My celebration treat", "🤝 You got it last time"];
 let scannedItems = [], lastReceiptPhoto = null, currentSessionId = null;
+let wasHonoree = false;
 
 function persistWallet() { try { localStorage.setItem('qt_wallet', JSON.stringify(wallet)); } catch (e) {} }
 function openScanner() { document.getElementById('scan-modal').classList.remove('hidden'); }
@@ -583,6 +597,32 @@ function displayName(d) {
   return d.name;
 }
 
+function triggerTreatSurprise(occ, startAmount) {
+  const modal = document.getElementById('treat-surprise-modal');
+  const numEl = document.getElementById('treat-countdown-num');
+  const parts = occ.split(' ');
+  document.getElementById('treat-emoji').textContent = parts[0] || "🎉";
+  document.getElementById('treat-headline').textContent = `Happy ${parts.slice(1).join(' ') || 'Celebration'}!`;
+  document.getElementById('treat-subtext').textContent = "Your meal is on the table tonight — enjoy!";
+  modal.classList.remove('hidden');
+
+  let current = startAmount > 0 ? startAmount : 25.00;
+  const step = current / 18;
+  numEl.style.color = "#0f172a";
+  numEl.textContent = `$${current.toFixed(2)}`;
+
+  const timer = setInterval(() => {
+    current -= step;
+    if (current <= 0.05) {
+      clearInterval(timer);
+      numEl.textContent = "$0.00!";
+      numEl.style.color = "#10b981";
+    } else {
+      numEl.textContent = `$${current.toFixed(2)}`;
+    }
+  }, 45);
+}
+
 function render() {
   const hasItems = tableItems.length > 0;
   if (!isGuest) document.getElementById('host-empty-card').classList.toggle('hidden', hasItems);
@@ -632,6 +672,14 @@ function render() {
     const myDue = due[activePerson.id] || 0;
     document.getElementById('guest-due-badge').textContent = `$${myDue.toFixed(2)}`;
     document.getElementById('guest-change-out').textContent = `Change: $${Math.max(0, (activePerson.cash || 0) - myDue).toFixed(2)}`;
+    // Trigger Celebration Popup + Rapid Countdown to $0.00 when marked as honoree!
+    if (activePerson.honoree && occasion !== "None" && !wasHonoree) {
+      wasHonoree = true;
+      const prevAmt = subMap[activePerson.id] * mult;
+      triggerTreatSurprise(occasion, prevAmt);
+    } else if (!activePerson.honoree || occasion === "None") {
+      wasHonoree = false;
+    }
   }
 
   const hp = document.getElementById('honoree-pills'); hp.innerHTML = "";
