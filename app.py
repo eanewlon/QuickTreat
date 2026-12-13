@@ -180,11 +180,11 @@ HTML_UI = r"""<!DOCTYPE html>
         <div id="guest-cash-box" class="hidden" style="margin-top:8px; background:#ecfdf5; padding:8px; border-radius:8px; font-size:12px; color:#065f46; font-weight:700;">
           Handing Host ($): <input type="number" id="guest-cash-in" value="20" oninput="updateGuestCash(this.value)" style="width:65px; padding:3px 6px; border-radius:6px; border:1px solid #a7f3d0;" />
           <span id="guest-change-out" style="margin-left:8px;">Change: $0.00</span>
-          <button id="guest-confirm-btn" class="btn-primary" style="background:#10b981; margin-top:10px; padding:11px;" onclick="toggleGuestConfirmed()">
-        ✅ Confirm My Items
-      </button>
         </div>
       </div>
+      <button id="guest-confirm-btn" class="btn-primary" style="background:#10b981; margin-top:10px; padding:11px;" onclick="toggleGuestConfirmed()">
+        ✅ Confirm My Items
+      </button>
     </div>
 
     <div id="host-empty-card" class="card" style="text-align:center; padding:22px 14px;">
