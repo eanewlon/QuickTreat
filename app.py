@@ -180,6 +180,9 @@ HTML_UI = r"""<!DOCTYPE html>
         <div id="guest-cash-box" class="hidden" style="margin-top:8px; background:#ecfdf5; padding:8px; border-radius:8px; font-size:12px; color:#065f46; font-weight:700;">
           Handing Host ($): <input type="number" id="guest-cash-in" value="20" oninput="updateGuestCash(this.value)" style="width:65px; padding:3px 6px; border-radius:6px; border:1px solid #a7f3d0;" />
           <span id="guest-change-out" style="margin-left:8px;">Change: $0.00</span>
+          <button id="guest-confirm-btn" class="btn-primary" style="background:#10b981; margin-top:10px; padding:11px;" onclick="toggleGuestConfirmed()">
+        ✅ Confirm My Items
+      </button>
         </div>
       </div>
     </div>
@@ -417,13 +420,31 @@ function updateGuestCash(val) {
   syncToServerIfLive(); render();
 }
 
+function toggleGuestConfirmed() {
+  const me = diners.find(d => d.id === activeDinerId);
+  if (!me) return;
+  me.confirmed = !me.confirmed;
+  syncToServerIfLive();
+  render();
+}
+
 function toggleItemClaim(itemId) {
+  if (isGuest && !activeDinerId) {
+    document.getElementById('guest-new-name')?.focus();
+    return alert("Enter your name first so we know whose items these are!");
+  }
   const item = tableItems.find(i => i.id === itemId);
   if (!item) return;
+
+  // If the guest already confirmed, unlock their confirmation when they change items
+  const me = diners.find(d => d.id === activeDinerId);
+  if (me) me.confirmed = false;
+
   item.claimers = item.claimers.includes(activeDinerId)
     ? item.claimers.filter(id => id !== activeDinerId)
     : [...item.claimers, activeDinerId];
-  syncToServerIfLive(); render();
+  syncToServerIfLive();
+  render();
 }
 
 function quickAddItem() {
@@ -644,6 +665,10 @@ function render() {
 
   const mList = document.getElementById('master-items-list'); mList.innerHTML = "";
   tableItems.forEach(it => {
+    const names = it.claimers.map(cid => {
+     const p = diners.find(d => d.id === cid);
+     return p ? (p.confirmed ? `✅ ${displayName(p)}` : displayName(p)) : "";
+    }).filter(Boolean);
     const mine = it.claimers.includes(activeDinerId);
     const names = it.claimers.map(cid => displayName(diners.find(d => d.id === cid))).filter(Boolean);
     const div = document.createElement('div'); div.className = `item-chip ${mine ? 'item-claimed' : ''}`;
@@ -669,6 +694,9 @@ function render() {
   }
 
   if (isGuest && activePerson) {
+    const cBtn = document.getElementById('guest-confirm-btn');
+    cBtn.textContent = activePerson.confirmed ? "✅ Confirmed! (Tap to Edit)" : "✅ Confirm My Items";
+    cBtn.style.background = activePerson.confirmed ? "#059669" : "#10b981";
     const myDue = due[activePerson.id] || 0;
     document.getElementById('guest-due-badge').textContent = `$${myDue.toFixed(2)}`;
     document.getElementById('guest-change-out').textContent = `Change: $${Math.max(0, (activePerson.cash || 0) - myDue).toFixed(2)}`;
@@ -705,11 +733,23 @@ function render() {
   else if (splitVols) { st.classList.remove('hidden'); st.textContent = `🤝 Split evenly ${vols.length} ways!`; }
   else st.classList.add('hidden');
 
-  const dList = document.getElementById('diners-list'); dList.innerHTML = "";
+  const dList = document.getElementById('diners-list');
+  dList.innerHTML = "";
   diners.forEach(d => {
     const amt = due[d.id] || 0;
-    const nameHtml = isGuest ? `<span style="font-weight:800; font-size:14px;">${displayName(d)}</span>` : `<input type="text" value="${d.name}" onchange="renameDiner(${d.id},this.value)" style="font-weight:800; font-size:13px; border:1px dashed #cbd5e1; border-radius:6px; padding:2px 6px; width:125px;" />`;
-    dList.innerHTML += `<div class="card" style="padding:10px 12px;"><div style="display:flex; justify-content:space-between; align-items:center;"><div>${nameHtml}<div style="font-size:11px; color:#64748b; margin-top:2px;">Method: ${d.pay}</div></div><div style="font-weight:800; font-size:15px;">$${amt.toFixed(2)}</div></div></div>`;
+    const nameHtml = isGuest
+      ? `<span style="font-weight:800; font-size:14px;">${displayName(d)}</span>`
+      : `<input type="text" value="${d.name}" onchange="renameDiner(${d.id},this.value)" style="font-weight:800; font-size:13px; border:1px dashed #cbd5e1; border-radius:6px; padding:2px 6px; width:125px;" />`;
+    const confBadge = d.confirmed
+      ? `<span style="font-size:10px; font-weight:800; background:#d1fae5; color:#065f46; padding:2px 6px; border-radius:99px; margin-left:6px;">✅ Confirmed</span>`
+      : "";
+    dList.innerHTML += `
+      <div class="card" style="padding:10px 12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>${nameHtml}${confBadge}<div style="font-size:11px; color:#64748b; margin-top:2px;">Method: ${d.pay}</div></div>
+          <div style="font-weight:800; font-size:15px;">$${amt.toFixed(2)}</div>
+        </div>
+      </div>`;
   });
 }
 
